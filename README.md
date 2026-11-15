@@ -103,6 +103,6 @@ of changes since 2012.
 
 ## License
 
-Copyright (c) 2018–2026 Kengo Nagashima. The JavaScript code is free software under the GNU General Public License
+Copyright (c) 2012-present Kengo Nagashima. The JavaScript code is free software under the GNU General Public License
 version 3 or later ([`COPYING.txt`](COPYING.txt)). Parts are derived from other open-source code and published algorithms;
 see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
