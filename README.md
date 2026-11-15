@@ -89,7 +89,7 @@ to be identical to those of the previous code (8,000 random input sets).
 
 If you use jsN, please cite it (see also [`CITATION.cff`](CITATION.cff)):
 
-> Nagashima K. jsN: JavaScript Tools for Sample Size Calculation in Clinical Studies [Internet]. 2026 Nov 14 [cited YYYY Mon DD]; Available from: https://nshi.jp/jsn/.
+> Nagashima K. jsN: JavaScript Tools for Sample Size Calculation in Clinical Studies [Internet]. 2026 Nov 15 [cited YYYY Mon DD]; Available from: https://nshi.jp/jsn/.
 
 For the single-arm survival methods, please also cite Nagashima K, Noma H, Sato Y, Gosho M. Sample size calculations
 for single-arm survival studies using transformations of the Kaplan–Meier estimator. *Pharmaceutical Statistics*
