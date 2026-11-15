@@ -1,0 +1,46 @@
+cff-version: 1.2.0
+message: "If you use jsN, please cite it as below."
+title: "jsN: JavaScript Tools for Sample Size Calculation in Clinical Studies"
+type: software
+authors:
+  - family-names: Nagashima
+    given-names: Kengo
+    orcid: "https://orcid.org/0000-0003-4529-9045"
+    affiliation: "Biostatistics Unit, Clinical and Translational Research Center, Keio University Hospital"
+version: "20261115"
+date-released: "2026-11-15"
+license: GPL-3.0-or-later
+url: "https://nshi.jp/jsn/"
+repository-code: "https://github.com/nshi-stat/jsN"
+abstract: >-
+  jsN is a JavaScript library and a collection of 40 web applications for sample size
+  and power calculation in clinical and medical research. All calculations run in the
+  web browser; no data are sent to a server. It covers continuous, binary and
+  time-to-event outcomes, non-inferiority designs, mixed models for repeated measures,
+  Simon's two-stage design and the randomized phase II selection design.
+keywords:
+  - sample size
+  - statistical power
+  - clinical trials
+  - biostatistics
+  - survival analysis
+  - JavaScript
+references:
+  - type: article
+    title: "Sample size calculations for single-arm survival studies using transformations of the Kaplan-Meier estimator"
+    authors:
+      - family-names: Nagashima
+        given-names: Kengo
+      - family-names: Noma
+        given-names: Hisashi
+      - family-names: Sato
+        given-names: Yasunori
+      - family-names: Gosho
+        given-names: Masahiko
+    journal: "Pharmaceutical Statistics"
+    year: 2021
+    volume: 20
+    issue: 3
+    start: 499
+    end: 511
+    doi: "10.1002/pst.2090"
