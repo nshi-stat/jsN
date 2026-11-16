@@ -5,6 +5,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v20261116] - 2026-11-16
+
+### Added
+- npm package `@nshi-stat/jsn` (version 2026.11.16): `npm install @nshi-stat/jsn`, then
+  `const jsn = require("@nshi-stat/jsn")`. The new entry point `index.js` runs the unmodified `statlib.js` and
+  `jsn.js` in a shared context and exports the `jsn` object.
+- `tests/package.test.js`: checks that the package entry point gives the same results as the browser scripts.
+
+### Changed
+- `package.json`: package metadata for publication on npm. npm versions `YYYY.M.D` correspond to release tags
+  `vYYYYMMDD`.
+- No change to the calculations: `statlib.js` and `jsn.js` are identical to v20261115.
+
 ## [v20261115] - 2026-11-15
 
 First public release of the source code (GitHub). The calculations themselves are unchanged: for every sample size and power web app the
@@ -273,5 +286,6 @@ app page. App identifiers correspond to the page URLs (`https://nshi.jp/jsn/en/<
 | `twosurvyrnipow` | Power calculation for the log-rank test of a non-inferiority hypothesis (from annual survival probability) |
 | `twosurvyrpow` | Power calculation for the test of two survival functions (from annual survival probability) |
 
-[Unreleased]: https://github.com/nshi-stat/jsN/compare/v20261115...HEAD
+[Unreleased]: https://github.com/nshi-stat/jsN/compare/v20261116...HEAD
+[v20261116]: https://github.com/nshi-stat/jsN/releases/tag/v20261116
 [v20261115]: https://github.com/nshi-stat/jsN/releases/tag/v20261115

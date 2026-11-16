@@ -62,6 +62,15 @@ computed values that can be used as test cases.
 Releases are tagged `vYYYYMMDD`. Pages that load the library through jsDelivr (for example the embedding example at
 <https://nshi.jp/jsn/embed/>) refer to a tagged version, so a tag must never be moved once published.
 
+Each release is also published on npm as `@nshi-stat/jsn` with the version `YYYY.M.D` (for example, tag v20261116 =
+npm 2026.11.16; npm versions cannot contain leading zeros). To publish a release:
+
+1. Update `version` in `package.json`, `version`/`date-released` in `CITATION.cff`, and `CHANGELOG.md`.
+2. Run `npm test` and `npm pack --dry-run` (check that only `index.js`, `statlib.js`, `jsn.js` and the license,
+   notice, changelog and citation files are included).
+3. Commit, tag `vYYYYMMDD`, and push the tag (the GitHub release is archived on Zenodo).
+4. Run `npm publish` from the tagged commit.
+
 ## Support and governance
 
 jsN is maintained by Kengo Nagashima. Issues are usually answered within a few weeks. Decisions about the scope of

@@ -1,11 +1,13 @@
 # jsN: JavaScript Tools for Sample Size Calculation in Clinical Studies
 
+[![npm](https://img.shields.io/npm/v/@nshi-stat/jsn.svg)](https://www.npmjs.com/package/@nshi-stat/jsn)
 [![tests](https://github.com/nshi-stat/jsN/actions/workflows/test.yml/badge.svg)](https://github.com/nshi-stat/jsN/actions/workflows/test.yml)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL%20v3%2B-blue.svg)](COPYING.txt)
 
 jsN computes sample sizes and statistical power for clinical and medical studies **in the web browser**. It is the
 calculation engine of the free web apps at **https://nshi.jp/jsn/** (40 sample size and power apps, 15 languages), which have been available online since 2012.
-No data are sent to a server, and no installation is required.
+No data are sent to a server, and no installation is required. For Node.js, jsN is available on npm as
+[`@nshi-stat/jsn`](https://www.npmjs.com/package/@nshi-stat/jsn).
 
 - `statlib.js` — numerical routines: distribution functions (normal, t, chi-square, F, beta, gamma, binomial, Poisson,
   ...), root finding, numerical integration, matrix routines and multivariate normal probabilities (`jsn.qnorm`,
@@ -18,8 +20,8 @@ No data are sent to a server, and no installation is required.
 Load `statlib.js` **before** `jsn.js`. Only the global object `jsn` is defined.
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/nshi-stat/jsN@v20261115/statlib.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/nshi-stat/jsN@v20261115/jsn.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/nshi-stat/jsN@v20261116/statlib.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/nshi-stat/jsN@v20261116/jsn.js"></script>
 <script>
   // two proportions, 0.3 vs 0.5, allocation 1:1, two-sided alpha = 0.05, power = 0.8 (beta = 0.2)
   var r = jsn.twoBin(0.3, 0.5, 1, 0.05, 0.2, 1);
@@ -33,7 +35,23 @@ A working example is the page https://nshi.jp/jsn/embed/ (using jsN in your own 
 
 ## Use in Node.js
 
-The files are classic browser scripts. In Node.js, run them in a shared context:
+Install the package from npm (Node.js 18 or later; no dependencies):
+
+```sh
+npm install @nshi-stat/jsn
+```
+
+```js
+const jsn = require("@nshi-stat/jsn");        // or: import jsn from "@nshi-stat/jsn";
+console.log(jsn.twoCont(0.5, 1, 1, 0.05, 0.2, 1)); // { n1: 64, n2: 64, power: 0.8014... }
+```
+
+The npm package contains the same, unmodified `statlib.js` and `jsn.js`; its entry point `index.js` runs them in a shared
+context (as a browser does) and exports the `jsn` object. The npm version `YYYY.M.D` corresponds to the release tag
+`vYYYYMMDD` (for example, 2026.11.16 = v20261116). The browser files of an npm version are also available from
+jsDelivr, e.g. `https://cdn.jsdelivr.net/npm/@nshi-stat/jsn@2026.11.16/jsn.js`.
+
+Without npm, the two files can be run directly in a shared context:
 
 ```js
 const fs = require("fs"), vm = require("vm");

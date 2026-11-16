@@ -1,13 +1,49 @@
 {
-  "name": "jsn",
-  "version": "0.0.0-20261115",
+  "name": "@nshi-stat/jsn",
+  "version": "2026.11.16",
   "description": "jsN: JavaScript Tools for Sample Size Calculation in Clinical Studies",
-  "private": true,
   "license": "GPL-3.0-or-later",
-  "author": "Kengo Nagashima",
+  "author": "Kengo Nagashima (https://orcid.org/0000-0003-4529-9045)",
   "homepage": "https://nshi.jp/jsn/",
-  "files": ["statlib.js", "jsn.js", "COPYING.txt", "THIRD_PARTY_NOTICES.md"],
-  "engines": { "node": ">=18" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nshi-stat/jsN.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nshi-stat/jsN/issues"
+  },
+  "keywords": [
+    "sample size",
+    "statistical power",
+    "power analysis",
+    "clinical trials",
+    "biostatistics",
+    "survival analysis",
+    "non-inferiority",
+    "Simon two-stage design"
+  ],
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./statlib.js": "./statlib.js",
+    "./jsn.js": "./jsn.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "statlib.js",
+    "jsn.js",
+    "COPYING.txt",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "CITATION.cff"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test tests/*.test.js",
     "update-reference": "node tests/update-reference.js"
