@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- `betain`, `pbeta` and `pbetaExt`: return NaN for NaN arguments instead of not terminating (#1).
+- `lgamma`: for z <= 0, return log|Gamma(z)| as in R (+Infinity at z = 0, -1, -2, ...; reflection formula
+  otherwise) instead of 0, and NaN for NaN (#1).
+
+### Added
+- `tests/special-functions.test.js` and `tests/reference/special_functions.R`: special functions compared with
+  reference values computed in R (#1).
+
 ## [v20261116] - 2026-11-16
 
 ### Added

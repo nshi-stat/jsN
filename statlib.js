@@ -79,15 +79,26 @@ var jsn = jsn || {};
   /**
    * @brief Logarithm of the gamma function.
    * @details Lanczos approximation with g = 7 and 9 coefficients.
-   * @param {number} z Argument (z > 0).
-   * @returns {number} log Gamma(z).
+   * For z <= 0 the reflection formula gives log|Gamma(z)|, as in R: +Infinity at the poles
+   * (z = 0, -1, -2, ...) and NaN for NaN.
+   * @param {number} z Argument.
+   * @returns {number} log|Gamma(z)|.
    * @see Lanczos C (1964). A precision approximation of the gamma function. SIAM Journal on Numerical Analysis Ser. B 1, 86-96.
    */
   function lgamma(z) {
     var value;
 
-    if (z <= 0.0) {
-      value = 0.0;
+    if (isNaN(z)) {
+      value = NaN;
+    } else if (z === Infinity || z === -Infinity) {
+      value = Infinity;
+    } else if (z <= 0.0) {
+      // Reflection formula: Gamma(z) Gamma(1 - z) = pi / sin(pi z)
+      if (z === Math.floor(z)) {
+        value = Infinity;
+      } else {
+        value = Math.log(Math.PI / Math.abs(Math.sin(Math.PI * z))) - lgamma(1.0 - z);
+      }
     } else {
       value =
         Math.log(
@@ -163,7 +174,7 @@ var jsn = jsn || {};
     var ai, betain, cx, indx, ns, pp, psq, qq, rx, temp, term, value, xx;
 
     // Check the input arguments
-    if ((p <= 0.0) | (q <= 0.0) | (x < 0.0) || 1.0 < x) {
+    if (!(p > 0.0) || !(q > 0.0) || !(x >= 0.0) || 1.0 < x) {
       return NaN;
     }
     if ((x == 0.0) | (x == 1.0)) {
@@ -859,7 +870,7 @@ var jsn = jsn || {};
     var beta = lgamma(p) + lgamma(q) - lgamma(p + q);
 
     // Check the input arguments
-    if ((p <= 0.0) | (q <= 0.0) | (x < 0.0) || 1.0 < x) {
+    if (!(p > 0.0) || !(q > 0.0) || !(x >= 0.0) || 1.0 < x) {
       return NaN;
     }
     if ((x == 0.0) | (x == 1.0)) {
@@ -941,7 +952,7 @@ var jsn = jsn || {};
     var beta = lgamma(p) + lgamma(q) - lgamma(p + q);
 
     // Check the input arguments
-    if ((p < 0.0) | (q <= 0.0) | (x < 0.0) || 1.0 < x) {
+    if (!(p >= 0.0) || !(q > 0.0) || !(x >= 0.0) || 1.0 < x) {
       return NaN;
     }
     if (p == 0.0) {
