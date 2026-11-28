@@ -128,7 +128,63 @@ var jsn = jsn || {};
    * @returns {number} log B(a, b).
    */
   function lbeta(a, b) {
-    return lgamma(a) + lgamma(b) - lgamma(a + b);
+    // As in R's nmath/lbeta.c: for large arguments the Stirling corrections (lgammacor) avoid the
+    // cancellation in lgamma(a) + lgamma(b) - lgamma(a + b).
+    var p = Math.min(a, b),
+      q = Math.max(a, b),
+      corr;
+    if (isNaN(a) || isNaN(b)) return NaN;
+    if (p < 0) return NaN;
+    if (p === 0) return Infinity;
+    if (!isFinite(q)) return -Infinity;
+    if (p >= 10) {
+      corr = lgammacor(p) + lgammacor(q) - lgammacor(p + q);
+      return (
+        Math.log(q) * -0.5 +
+        0.918938533204672741780329736406 +
+        corr +
+        (p - 0.5) * Math.log(p / (p + q)) +
+        q * log1pBeta(-p / (p + q))
+      );
+    } else if (q >= 10) {
+      corr = lgammacor(q) - lgammacor(p + q);
+      return lgamma(p) + corr + p - p * Math.log(p + q) + (q - 0.5) * log1pBeta(-p / (p + q));
+    }
+    return lgamma(p) + lgamma(q) - lgamma(p + q);
+  }
+
+  /**
+   * @private
+   * @brief log(1 + x) for lbeta (Math.log1p is not available in ECMAScript 5).
+   * @param {number} x Argument (x > -1).
+   * @returns {number} log(1 + x).
+   */
+  function log1pBeta(x) {
+    var u = 1 + x;
+    if (u === 1) return x;
+    return (Math.log(u) * x) / (u - 1);
+  }
+
+  /**
+   * @private
+   * @brief Stirling correction lgamma(x) - ((x - 0.5) log(x) - x + log(sqrt(2 pi))) for x >= 10.
+   * @details Asymptotic series with Bernoulli numbers B_2, ..., B_16 (absolute error < 1e-17 for x >= 10).
+   * @param {number} x Argument (x >= 10).
+   * @returns {number} Correction term.
+   */
+  function lgammacor(x) {
+    var x2;
+    if (x > 1e8) return 1 / (12 * x);
+    x2 = 1 / (x * x);
+    return (
+      (1 / 12 +
+        x2 *
+          (-1 / 360 +
+            x2 *
+              (1 / 1260 +
+                x2 * (-1 / 1680 + x2 * (1 / 1188 + x2 * (-691 / 360360 + x2 * (1 / 156 + x2 * (-3617 / 122400)))))))) /
+      x
+    );
   }
 
   /**
@@ -414,215 +470,567 @@ var jsn = jsn || {};
   // t distribution
   /**************************************/
 
-  /**
-   * @brief Density of the (central) t distribution.
-   * @param {number} x Quantile.
-   * @param {number} df Degrees of freedom.
-   * @returns {number} Density.
-   */
-  function dt(x, df) {
-    return Math.exp(
-      lgamma((df + 1) / 2) - lgamma(df / 2) - 0.5 * Math.log(df * Math.PI) - ((df + 1) / 2) * Math.log(1 + (x * x) / df)
-    );
-  }
+  var M_LN_SQRT_2PI = 0.918938533204672741780329736406; // log(sqrt(2 * pi))
+  var M_LN_SQRT_PI = 0.572364942924700087071713675677; // log(sqrt(pi))
+  var M_1_SQRT_2PI = 0.398942280401432677939946059934; // 1 / sqrt(2 * pi)
+  var M_SQRT_2DPI = 0.797884560802865355879892119869; // sqrt(2 / pi)
+  var DBL_MIN = 2.2250738585072014e-308;
+  var DBL_MAX = 1.7976931348623157e308;
 
   /**
-   * @brief Distribution function of the non-central t distribution.
-   * @details Algorithm AS 243, based on John Burkardt's C version asa243 (MIT licence).
-   * Exported as jsn.pt(q, df, ncp = 0).
-   * @param {number} q Quantile.
-   * @param {number} df Degrees of freedom.
-   * @param {number} ncp Non-centrality parameter (0 for the central t distribution).
-   * @returns {number} P(T <= q).
-   * @see Lenth RV (1989). Algorithm AS 243: Cumulative distribution function of the non-central t distribution. Applied Statistics 38, 185-189.
+   * @private
+   * @brief log(1 + x), accurate also for small |x| (Math.log1p is not available in ECMAScript 5).
+   * @param {number} x Argument (x > -1).
+   * @returns {number} log(1 + x).
    */
-  function pt(q, df, ncp) {
-    var a,
-      albeta,
-      b,
-      del,
-      en,
-      errbd,
-      geven,
-      godd,
-      half,
-      lambda,
-      negdel,
-      one,
-      p,
-      r,
-      rxb,
-      s,
-      tt,
-      two,
-      value,
-      x,
-      xeven,
-      xodd,
-      zero;
-    var alnrpi = 0.57236494292470008707;
-    var errmax = 1.0e-10;
-    var itrmax = 100;
-    var r2pi = 0.79788456080286535588;
-
-    value = 0.0;
-
-    if (df <= 0.0) {
-      return value;
-    }
-
-    tt = q;
-    del = ncp;
-    negdel = 0;
-
-    if (q < 0.0) {
-      negdel = 1;
-      tt = -tt;
-      del = -del;
-    }
-
-    /* Initialize twin series */
-    en = 1.0;
-    x = (q * q) / (q * q + df);
-
-    if (x <= 0.0) {
-      value = value + pnorm(-del);
-
-      if (negdel) {
-        value = 1.0 - value;
-      }
-      return value;
-    }
-
-    lambda = del * del;
-    p = 0.5 * Math.exp(-0.5 * lambda);
-    r = r2pi * p * del;
-    s = 0.5 - p;
-    a = 0.5;
-    b = 0.5 * df;
-    rxb = Math.pow(1.0 - x, b);
-    albeta = alnrpi + lgamma(b) - lgamma(a + b);
-    xodd = betain(x, a, b, albeta);
-    godd = 2.0 * rxb * Math.exp(a * Math.log(x) - albeta);
-    xeven = 1.0 - rxb;
-    geven = b * x * rxb;
-    value = p * xodd + r * xeven;
-
-    /* Repeat until convergence */
-    for (;;) {
-      a = a + 1.0;
-      xodd = xodd - godd;
-      xeven = xeven - geven;
-      godd = (godd * x * (a + b - 1.0)) / a;
-      geven = (geven * x * (a + b - 0.5)) / (a + 0.5);
-      p = (p * lambda) / (2.0 * en);
-      r = (r * lambda) / (2.0 * en + 1.0);
-      s = s - p;
-      en = en + 1.0;
-      value = value + p * xodd + r * xeven;
-      errbd = 2.0 * s * (xodd - godd);
-
-      if (errbd <= errmax) {
-        break;
-      }
-
-      if (itrmax < en) {
-        break;
-      }
-    }
-
-    value = value + pnorm(-del);
-
-    if (negdel) {
-      value = 1.0 - value;
-    }
-
-    return value;
-  }
-
-  /**
-   * @brief Quantile of the (central) t distribution.
-   * @details Hill (1970) Algorithm 396, based on R's nmath/qt.c (GNU GPL version 2 or later).
-   * Exported as jsn.qt(p, df, ncp = 0).
-   * @param {number} p Lower tail probability.
-   * @param {number} df Degrees of freedom.
-   * @returns {number} Quantile.
-   * @see Hill GW (1970). Algorithm 396: Student's t-quantiles. Communications of the ACM 13, 619-620.
-   */
-  function qt(p, df) {
-    var lower;
-    if (p < 0.5) {
-      lower = -1.0;
-      p *= 2;
-    } else {
-      lower = 1.0;
-      p = 2 * (1.0 - p);
-    }
-
-    var eps = mEps();
-    var result = NaN;
-
-    if (df < 1 || p > 1.0 || p < 0.0) {
-      return NaN;
-    } else if (Math.abs(df - 2.0) < eps * Math.max(2.0, df)) {
-      return lower * Math.sqrt(2.0 / (p * (2.0 - p)) - 2.0);
-    } else {
-      var halfPI = 1.57079632679489661923132169164;
-      if (Math.abs(df - 1.0) < eps * df) {
-        var pp = p * halfPI;
-        return (lower * Math.cos(pp)) / Math.sin(pp);
-      } else {
-        var a = 1.0 / (df - 0.5);
-        var b = 48.0 / (a * a);
-        var c = (((20700 * a) / b - 98) * a - 16) * a + 96.36;
-        var d = ((94.5 / (b + c) - 3.0) / b + 1.0) * Math.sqrt(a * halfPI) * df;
-        var x = d * p;
-        var y = Math.pow(x, 2.0 / df);
-        if (y > 0.05 + a) {
-          /* Asymptotic inverse expansion about normal */
-          x = qnorm(0.5 * p);
-          y = x * x;
-          if (df < 5) {
-            c += 0.3 * (df - 4.5) * (x + 0.6);
-          }
-          c = (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b + c;
-          y = (((((0.4 * y + 6.3) * y + 36.0) * y + 94.5) / c - y - 3.0) / b + 1.0) * x;
-          y = a * y * y;
-          /* Correction of Hill (1981), Remark on Algorithm 396 (as in R's qt.c) */
-          if (y > 0.1) y = Math.exp(y) - 1.0;
-          else {
-            y = (((y + 4.0) * y + 12.0) * y * y) / 24.0 + y;
-          }
-        } else {
-          y =
-            (((1.0 / (((df + 6.0) / (df * y) - 0.089 * d - 0.822) * (df + 2.0) * 3.0) + 0.5 / (df + 4.0)) * y - 1.0) *
-              (df + 1.0)) /
-              (df + 2.0) +
-            1.0 / y;
-        }
-        return lower * Math.sqrt(df * y);
-      }
-    }
+  function log1p(x) {
+    var u = 1 + x;
+    if (u === 1) return x;
+    if (u === Infinity) return Infinity;
+    return (Math.log(u) * x) / (u - 1);
   }
 
   /**
    * @private
-   * @brief Quantile of the non-central t distribution (solves pt(x) = p).
-   * @param {number} p Lower tail probability.
-   * @param {number} df Degrees of freedom.
+   * @brief exp(x) - 1, accurate also for small |x| (Math.expm1 is not available in ECMAScript 5).
+   * @param {number} x Argument.
+   * @returns {number} exp(x) - 1.
+   */
+  function expm1(x) {
+    var u = Math.exp(x);
+    if (u === 1) return x;
+    if (u - 1 === -1) return -1;
+    if (u === Infinity) return Infinity;
+    return ((u - 1) * x) / Math.log(u);
+  }
+
+  // stirlerr(n) for n = 0, 0.5, 1, ..., 15 (index 2n), from R's nmath/stirlerr.c
+  var SFERR_HALVES = [
+    0.0, 0.1534264097200273452913848, 0.0810614667953272582196702, 0.0548141210519176538961390,
+    0.0413406959554092940938221, 0.03316287351993628748511048, 0.02767792568499833914878929,
+    0.02374616365629749597132920, 0.02079067210376509311152277, 0.01848845053267318523077934,
+    0.01664469118982119216319487, 0.01513497322191737887351255, 0.01387612882307074799874573,
+    0.01281046524292022692424986, 0.01189670994589177009505572, 0.01110455975820691732662991,
+    0.010411265261972096497478567, 0.009799416126158803298389475, 0.009255462182712732917728637,
+    0.008768700134139385462952823, 0.008330563433362871256469318, 0.007934114564314020547248100,
+    0.007573675487951840794972024, 0.007244554301320383179543912, 0.006942840107209529865664152,
+    0.006665247032707682442354394, 0.006408994188004207068439631, 0.006171712263039457647532867,
+    0.005951370112758847735624416, 0.005746216513010115682023589, 0.005554733551962801371038690
+  ];
+  /**
+   * @private
+   * @brief Error term of Stirling's approximation, log(n!) - log(sqrt(2 pi n) (n / e)^n).
+   * @details As in R's nmath/stirlerr.c (exact values for n = 0.5, 1, ..., 15; series for n > 15).
+   * @param {number} n Argument (n > 0).
+   * @returns {number} Stirling error.
+   */
+  function stirlerr(n) {
+    var S0 = 0.083333333333333333333, // 1/12
+      S1 = 0.00277777777777777777778, // 1/360
+      S2 = 0.00079365079365079365079365, // 1/1260
+      S3 = 0.000595238095238095238095238, // 1/1680
+      S4 = 0.0008417508417508417508417508; // 1/1188
+    var nn;
+    if (n <= 15.0) {
+      nn = n + n;
+      if (nn === Math.floor(nn)) return SFERR_HALVES[nn];
+      return lgamma(n + 1.0) - (n + 0.5) * Math.log(n) + n - M_LN_SQRT_2PI;
+    }
+    nn = n * n;
+    if (n > 500) return (S0 - S1 / nn) / n;
+    if (n > 80) return (S0 - (S1 - S2 / nn) / nn) / n;
+    if (n > 35) return (S0 - (S1 - (S2 - S3 / nn) / nn) / nn) / n;
+    return (S0 - (S1 - (S2 - (S3 - S4 / nn) / nn) / nn) / nn) / n;
+  }
+
+  /**
+   * @private
+   * @brief Deviance term x log(x / np) + np - x, computed without cancellation (R's nmath/bd0.c).
+   * @param {number} x First argument.
+   * @param {number} np Second argument (np > 0).
+   * @returns {number} Deviance term.
+   */
+  function bd0(x, np) {
+    var v, s, s1, ej, j;
+    if (!isFinite(x) || !isFinite(np) || np === 0.0) return NaN;
+    if (Math.abs(x - np) < 0.1 * (x + np)) {
+      v = (x - np) / (x + np);
+      s = (x - np) * v;
+      if (Math.abs(s) < DBL_MIN) return s;
+      ej = 2 * x * v;
+      v *= v;
+      for (j = 1; j < 1000; j++) {
+        ej *= v;
+        s1 = s;
+        s += ej / (2 * j + 1);
+        if (s === s1) return s;
+      }
+    }
+    return x * Math.log(x / np) + np - x;
+  }
+
+  /**
+   * @brief Density of the (central) t distribution.
+   * @details As in R's nmath/dt.c (Loader's saddle point form with stirlerr and bd0, accurate for large df).
+   * Exported as jsn.dt(x, df, ncp).
+   * @param {number} x Quantile.
+   * @param {number} df Degrees of freedom (df > 0; Infinity gives the standard normal density).
+   * @returns {number} Density, or NaN for NaN arguments and df <= 0.
+   */
+  function dt(x, df) {
+    var n = df;
+    if (isNaN(x) || isNaN(n) || n <= 0) return NaN;
+    if (!isFinite(x)) return 0;
+    if (!isFinite(n)) return dnorm(x);
+    var t = -bd0(n / 2.0, (n + 1) / 2.0) + stirlerr((n + 1) / 2.0) - stirlerr(n / 2.0);
+    var x2n = (x * x) / n,
+      ax = 0,
+      lx2n,
+      u;
+    var lrg = x2n > 1.0 / DBL_EPS;
+    if (lrg) {
+      ax = Math.abs(x);
+      lx2n = Math.log(ax) - Math.log(n) / 2.0;
+      u = n * lx2n;
+    } else if (x2n > 0.2) {
+      lx2n = Math.log(1 + x2n) / 2.0;
+      u = n * lx2n;
+    } else {
+      lx2n = log1p(x2n) / 2.0;
+      u = -bd0(n / 2.0, (n + x * x) / 2.0) + (x * x) / 2.0;
+    }
+    return Math.exp(t - u) * M_1_SQRT_2PI * (lrg ? Math.sqrt(n) / ax : Math.exp(-lx2n));
+  }
+
+  /**
+   * @private
+   * @brief Regularized incomplete beta function I_x(a, b) for the t distribution, given x and 1 - x.
+   * @details Continued fraction (modified Lentz), evaluated on the side where it converges quickly; the
+   * prefactor x^a (1 - x)^b / B(a, b) uses log(x) and log(1 - x) supplied by the caller, so that both
+   * tails stay accurate and large a or b (large df) need few iterations.
+   * @param {number} x Argument in [0, 1].
+   * @param {number} cx 1 - x, computed accurately by the caller.
+   * @param {number} lx log(x).
+   * @param {number} lcx log(1 - x).
+   * @param {number} a First shape parameter (a > 0).
+   * @param {number} b Second shape parameter (b > 0).
+   * @returns {number} I_x(a, b).
+   */
+  function ibetaT(x, cx, lx, lcx, a, b) {
+    var swap, t, front, f, c, d, m, m2, aa, del;
+    var TINY = 1e-300;
+    if (x <= 0) return 0;
+    if (cx <= 0) return 1;
+    swap = x > (a + 1) / (a + b + 2);
+    if (swap) {
+      t = x;
+      x = cx;
+      cx = t;
+      t = lx;
+      lx = lcx;
+      lcx = t;
+      t = a;
+      a = b;
+      b = t;
+    }
+    front = Math.exp(a * lx + b * lcx - lbeta(a, b)) / a;
+    c = 1;
+    d = 1 - ((a + b) * x) / (a + 1);
+    if (Math.abs(d) < TINY) d = TINY;
+    d = 1 / d;
+    f = d;
+    for (m = 1; m <= 100000; m++) {
+      m2 = 2 * m;
+      aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
+      d = 1 + aa * d;
+      if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c;
+      if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      f *= d * c;
+      aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
+      d = 1 + aa * d;
+      if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c;
+      if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      del = d * c;
+      f *= del;
+      if (Math.abs(del - 1) < 1e-16) break;
+    }
+    t = front * f;
+    return swap ? 1 - t : t;
+  }
+
+  /**
+   * @private
+   * @brief Upper tail probability P(T > t) of the central t distribution for large df, by quadrature.
+   * @details Double exponential (exp-sinh) rule for the integral of dt() over (t, Infinity): v = exp(pi/2 sinh(s)),
+   * step 1/16 (about 100 evaluations of the density; relative error below 1e-13 for df > 1e4 in checks against
+   * 60-digit values).
+   * @param {number} t Quantile (t >= 0).
+   * @param {number} n Degrees of freedom.
+   * @returns {number} P(T > t).
+   */
+  function ptTailQuad(t, n) {
+    var h = 1 / 16,
+      K = 72, // 4.5 / h
+      s = 0,
+      k,
+      u,
+      v,
+      f;
+    for (k = -K; k <= K; k++) {
+      u = k * h;
+      v = Math.exp((Math.PI / 2) * sinh(u));
+      f = dt(t + v, n);
+      if (f === 0 && k > 0) break;
+      s += f * v * (Math.PI / 2) * cosh(u);
+    }
+    return s * h;
+  }
+
+  /**
+   * @private
+   * @brief Hyperbolic sine and cosine (Math.sinh / Math.cosh are not available in ECMAScript 5).
+   * @param {number} x Argument.
+   * @returns {number} sinh(x) or cosh(x).
+   */
+  function sinh(x) {
+    return Math.abs(x) < 1e-5 ? x + (x * x * x) / 6 : (Math.exp(x) - Math.exp(-x)) / 2;
+  }
+  function cosh(x) {
+    return (Math.exp(x) + Math.exp(-x)) / 2;
+  }
+
+  /**
+   * @private
+   * @brief Distribution function of the central t distribution.
+   * @details As in R's nmath/pt.c: the tail probability is computed from the incomplete beta function
+   * without forming 1 - p, so that both tails are accurate.
+   * @param {number} x Quantile.
+   * @param {number} n Degrees of freedom (n > 0; Infinity gives the standard normal distribution).
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(T <= x), or P(T > x) if lowerTail is false.
+   */
+  function ptCentral(x, n, lowerTail) {
+    var lower = lowerTail !== false;
+    var val, nx;
+    if (isNaN(x) || isNaN(n) || n <= 0) return NaN;
+    if (!isFinite(x)) return x < 0 ? (lower ? 0 : 1) : lower ? 1 : 0;
+    if (!isFinite(n)) return lower ? pnorm(x) : pnorm(-x);
+    nx = 1 + (x / n) * x;
+    if (nx > 1e100) {
+      val = Math.exp(-0.5 * n * (2 * Math.log(Math.abs(x)) - Math.log(n)) - lbeta(0.5 * n, 0.5) - Math.log(0.5 * n));
+    } else {
+      // P(|T| > |x|) = I_{n / (n + x^2)}(n/2, 1/2), with y = x^2 / (n + x^2) and 1 - y = 1 / nx
+      var x2 = x * x,
+        y = x2 / (n + x2),
+        ly = 2 * Math.log(Math.abs(x)) - Math.log(n + x2),
+        lcy = -log1p(x2 / n);
+      if (x2 < (3 * n) / (n + 2)) {
+        // here P(|T| > |x|) > 0.08: 1 - I_y(1/2, n/2) has no cancellation
+        val = 1 - ibetaT(y, 1 / nx, ly, lcy, 0.5, n / 2.0);
+      } else if (n > 1e4) {
+        // the continued fraction loses accuracy for large n (x close to 1): integrate the density instead
+        val = 2 * ptTailQuad(Math.abs(x), n);
+      } else {
+        val = ibetaT(1 / nx, y, lcy, ly, n / 2.0, 0.5);
+      }
+    }
+    if (x <= 0) lower = !lower;
+    val /= 2.0;
+    return lower ? 0.5 - val + 0.5 : val;
+  }
+
+  /**
+   * @private
+   * @brief Distribution function of the non-central t distribution.
+   * @details Algorithm AS 243 (Lenth 1989) with the changes in R's nmath/pnt.c: error bound 1e-12,
+   * at most 1000 iterations, and the normal approximation of Abramowitz and Stegun 26.7.10 for df > 4e5 or
+   * |ncp| > 37.62. ncp = 0 gives the central t distribution.
+   * @param {number} t Quantile.
+   * @param {number} df Degrees of freedom (df > 0).
    * @param {number} ncp Non-centrality parameter.
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(T <= t), or P(T > t) if lowerTail is false.
+   * @see Lenth RV (1989). Algorithm AS 243: Cumulative distribution function of the non-central t distribution. Applied Statistics 38, 185-189.
+   */
+  function pnt(t, df, ncp, lowerTail) {
+    var lower = lowerTail !== false;
+    var albeta, a, b, del, errbd, lambda, rxb, tt, x, geven, godd, p, q, s, tnc, xeven, xodd, it, negdel, s2;
+    var itrmax = 1000,
+      errmax = 1.0e-12;
+
+    if (isNaN(t) || isNaN(df) || isNaN(ncp) || df <= 0.0) return NaN;
+    if (ncp === 0.0) return ptCentral(t, df, lower);
+    if (!isFinite(t)) return t < 0 ? (lower ? 0 : 1) : lower ? 1 : 0;
+
+    if (t >= 0.0) {
+      negdel = false;
+      tt = t;
+      del = ncp;
+    } else {
+      // pt(t, df, ncp) <= pt(0, df, ncp) = pnorm(-ncp)
+      if (ncp > 40 && lower) return 0;
+      negdel = true;
+      tt = -t;
+      del = -ncp;
+    }
+
+    if (df > 4e5 || del * del > 2 * Math.LN2 * 1021) {
+      // Abramowitz and Stegun 26.7.10
+      s = 1.0 / (4.0 * df);
+      var z = (tt * (1.0 - s) - del) / Math.sqrt(1.0 + tt * tt * 2.0 * s);
+      return lower !== negdel ? pnorm(z) : pnorm(-z);
+    }
+
+    // Twin series (Guenther 1978)
+    x = t * t;
+    rxb = df / (x + df); // 1 - x, accurately
+    var lx = 2 * Math.log(Math.abs(t)) - Math.log(x + df),
+      lrxb = -log1p(x / df);
+    x = x / (x + df); // in [0, 1)
+    if (x > 0.0) {
+      lambda = del * del;
+      p = 0.5 * Math.exp(-0.5 * lambda);
+      if (p === 0.0) {
+        // underflow
+        return lower !== negdel ? 0 : 1;
+      }
+      q = M_SQRT_2DPI * p * del;
+      s = 0.5 - p;
+      if (s < 1e-7) s = -0.5 * expm1(-0.5 * lambda);
+      a = 0.5;
+      b = 0.5 * df;
+      xodd = ibetaT(x, rxb, lx, lrxb, a, b);
+      rxb = Math.exp(b * lrxb); // (1 - x)^b
+      albeta = lbeta(0.5, b); // = log(sqrt(pi)) + lgamma(b) - lgamma(b + 1/2)
+      godd = 2.0 * rxb * Math.exp(a * lx - albeta);
+      tnc = b * x;
+      xeven = tnc < DBL_EPS ? tnc : 1.0 - rxb;
+      geven = tnc * rxb;
+      tnc = p * xodd + q * xeven;
+      for (it = 1; it <= itrmax; it++) {
+        a += 1.0;
+        xodd -= godd;
+        xeven -= geven;
+        godd *= (x * (a + b - 1.0)) / a;
+        geven *= (x * (a + b - 0.5)) / (a + 0.5);
+        p *= lambda / (2 * it);
+        q *= lambda / (2 * it + 1);
+        tnc += p * xodd + q * xeven;
+        s -= p;
+        if (s < -1.0e-10) break; // rounding error (full precision may not have been achieved)
+        if (s <= 0 && it > 1) break;
+        errbd = 2.0 * s * (xodd - godd);
+        if (Math.abs(errbd) < errmax) break; // convergence
+      }
+    } else {
+      tnc = 0.0;
+    }
+    tnc += pnorm(-del);
+
+    lower = lower !== negdel;
+    s2 = Math.min(tnc, 1.0);
+    return lower ? s2 : 0.5 - s2 + 0.5;
+  }
+
+  /**
+   * @brief Distribution function of the t distribution (central or non-central).
+   * @details Exported as jsn.pt(q, df, ncp, lowerTail). Central (ncp omitted or 0): R's nmath/pt.c;
+   * non-central: R's nmath/pnt.c (AS 243).
+   * @param {number} q Quantile.
+   * @param {number} df Degrees of freedom (df > 0).
+   * @param {number} [ncp=0] Non-centrality parameter.
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(T <= q), or P(T > q) if lowerTail is false; NaN for NaN arguments and df <= 0.
+   */
+  function pt(q, df, ncp, lowerTail) {
+    if (ncp === undefined || ncp === 0) return ptCentral(q, df, lowerTail);
+    return pnt(q, df, ncp, lowerTail);
+  }
+
+  /**
+   * @private
+   * @brief cot(pi x / 2)-type helper: 1 / tan(pi x) for 0 < x <= 1/2, accurate near x = 1/2.
+   * @param {number} x Argument.
+   * @returns {number} 1 / tan(pi x).
+   */
+  function cotpi(x) {
+    return x < 0.25 ? 1.0 / Math.tan(Math.PI * x) : Math.tan(Math.PI * (0.5 - x));
+  }
+
+  /**
+   * @brief Quantile of the (central) t distribution.
+   * @details As in R's nmath/qt.c: Hill (1970) Algorithm 396 as a starting value, refined by Taylor
+   * (2-term) / Newton steps on pt() (Hill 1981); exact formulas for df = 1 and 2; bisection for df < 1.
+   * Exported as jsn.qt(p, df, ncp, lowerTail).
+   * @param {number} p Probability.
+   * @param {number} df Degrees of freedom (df > 0).
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
+   * @returns {number} Quantile; -Infinity / Infinity at p = 0 / 1; NaN for NaN, df <= 0 and p outside [0, 1].
+   * @see Hill GW (1970). Algorithm 396: Student's t-quantiles. Communications of the ACM 13, 619-620.
+   * Hill GW (1981). Remark on Algorithm 396. ACM Transactions on Mathematical Software 7, 250-251.
+   */
+  function qt(p, df, lowerTail) {
+    var lower = lowerTail !== false;
+    var eps = 1.0e-12;
+    var ndf = df;
+    var P, q, neg, it, x, y, a, b, c, d, pp, ux, lx, nx, iter, Pok;
+
+    if (isNaN(p) || isNaN(ndf)) return NaN;
+    if (p < 0 || p > 1) return NaN;
+    if (ndf <= 0) return NaN;
+    if (p === 0) return lower ? -Infinity : Infinity;
+    if (p === 1) return lower ? Infinity : -Infinity;
+
+    if (ndf < 1) {
+      // Invert pt() by bisection (as in R)
+      var accu = 1e-13,
+        Eps = 1e-11;
+      p = lower ? p : 0.5 - p + 0.5;
+      if (p > 1 - DBL_EPS) return Infinity;
+      pp = Math.min(1 - DBL_EPS, p * (1 + Eps));
+      for (ux = 1.0; ux < DBL_MAX && ptCentral(ux, ndf, true) < pp; ux *= 2);
+      pp = p * (1 - Eps);
+      for (lx = -1.0; lx > -DBL_MAX && ptCentral(lx, ndf, true) > pp; lx *= 2);
+      iter = 0;
+      do {
+        nx = 0.5 * (lx + ux);
+        if (ptCentral(nx, ndf, true) > p) ux = nx;
+        else lx = nx;
+      } while ((ux - lx) / Math.abs(nx) > accu && ++iter < 1000);
+      return 0.5 * (lx + ux);
+    }
+
+    if (ndf > 1e20) return lower ? qnorm(p) : -qnorm(p);
+
+    neg = lower ? p < 0.5 : p > 0.5;
+    // P = 2 * min(p, 1 - p)
+    P = neg ? 2 * (lower ? p : 0.5 - p + 0.5) : 2 * (lower ? 0.5 - p + 0.5 : p);
+
+    if (Math.abs(ndf - 2) < eps) {
+      // df = 2
+      if (P > DBL_MIN) {
+        if (3 * P < DBL_EPS) q = 1 / Math.sqrt(P);
+        else if (P > 0.9) q = (1 - P) * Math.sqrt(2 / (P * (2 - P)));
+        else q = Math.sqrt(2 / (P * (2 - P)) - 2);
+      } else {
+        q = Infinity;
+      }
+    } else if (ndf < 1 + eps) {
+      // df = 1: Cauchy
+      if (P === 1) q = 0;
+      else if (P > 0) q = cotpi(P / 2);
+      else q = Infinity;
+    } else {
+      // usual case, including e.g. df = 1.1
+      a = 1 / (ndf - 0.5);
+      b = 48 / (a * a);
+      c = (((20700 * a) / b - 98) * a - 16) * a + 96.36;
+      d = ((94.5 / (b + c) - 3) / b + 1) * Math.sqrt((a * Math.PI) / 2) * ndf;
+      y = Math.pow(d * P, 2.0 / ndf);
+      Pok = y >= DBL_EPS;
+      if (!Pok) {
+        x = (Math.log(d) + Math.LN2 + Math.log(P / 2)) / ndf;
+        y = Math.exp(2 * x);
+      }
+      if ((ndf < 2.1 && P > 0.5) || y > 0.05 + a) {
+        // Asymptotic inverse expansion about the normal
+        x = qnorm(0.5 * P);
+        y = x * x;
+        if (ndf < 5) c += 0.3 * (ndf - 4.5) * (x + 0.6);
+        c = (((0.05 * d * x - 5) * x - 7) * x - 2) * x + b + c;
+        y = (((((0.4 * y + 6.3) * y + 36) * y + 94.5) / c - y - 3) / b + 1) * x;
+        y = expm1(a * y * y);
+        q = Math.sqrt(ndf * y);
+      } else if (!Pok && x < -Math.LN2 * 53) {
+        q = Math.sqrt(ndf) * Math.exp(-x);
+      } else {
+        y =
+          ((1 / (((ndf + 6) / (ndf * y) - 0.089 * d - 0.822) * (ndf + 2) * 3) + 0.5 / (ndf + 4)) * y - 1) *
+            ((ndf + 1) / (ndf + 2)) +
+          1 / y;
+        q = Math.sqrt(ndf * y);
+      }
+      // 2-term Taylor expansion improvement (Hill 1981)
+      it = 0;
+      while (
+        it++ < 10 &&
+        (y = dt(q, ndf)) > 0 &&
+        isFinite((x = (ptCentral(q, ndf, false) - P / 2) / y)) &&
+        Math.abs(x) > 1e-14 * Math.abs(q)
+      ) {
+        q += x * (1 + (x * q * (ndf + 1)) / (2 * (q * q + ndf)));
+      }
+    }
+    return neg ? -q : q;
+  }
+
+  /**
+   * @private
+   * @brief Quantile of the non-central t distribution.
+   * @details As in R's nmath/qnt.c: bracketing and bisection on pnt() (relative accuracy 1e-13).
+   * @param {number} p Probability.
+   * @param {number} df Degrees of freedom (df > 0).
+   * @param {number} ncp Non-centrality parameter.
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
    * @returns {number} Quantile.
    */
-  function qtNoncentral(p, df, ncp) {
-    return invertCdf(
-      function (t) {
-        return pt(t, df, ncp);
-      },
-      p,
-      ncp - 10,
-      ncp + 10,
-      ncp + qt(p, df)
-    );
+  function qtNoncentral(p, df, ncp, lowerTail) {
+    var lower = lowerTail !== false;
+    var accu = 1e-13,
+      Eps = 1e-11;
+    var ux, lx, nx, pp;
+    if (isNaN(p) || isNaN(df) || isNaN(ncp)) return NaN;
+    if (df <= 0.0) return NaN;
+    if (ncp === 0.0 && df >= 1.0) return qt(p, df, lower);
+    if (p < 0 || p > 1) return NaN;
+    if (p === 0) return lower ? -Infinity : Infinity;
+    if (p === 1) return lower ? Infinity : -Infinity;
+    if (!isFinite(df)) return ncp + (lower ? qnorm(p) : -qnorm(p));
+
+    p = lower ? p : 0.5 - p + 0.5;
+    if (p > 1 - DBL_EPS) return Infinity;
+    pp = Math.min(1 - DBL_EPS, p * (1 + Eps));
+    for (ux = Math.max(1.0, ncp); ux < DBL_MAX && pnt(ux, df, ncp, true) < pp; ux *= 2);
+    pp = p * (1 - Eps);
+    for (lx = Math.min(-1.0, -ncp); lx > -DBL_MAX && pnt(lx, df, ncp, true) > pp; lx *= 2);
+    do {
+      nx = 0.5 * (lx + ux);
+      if (pnt(nx, df, ncp, true) > p) ux = nx;
+      else lx = nx;
+    } while (ux - lx > Math.max(Math.abs(lx), Math.abs(ux)) * accu);
+    return 0.5 * (lx + ux);
+  }
+
+  /**
+   * @private
+   * @brief Density of the non-central t distribution.
+   * @details As in R's nmath/dnt.c: computed from pnt() by the identity
+   * f(x) = (df / |x|) |F_{df+2}(x sqrt((df + 2) / df)) - F_df(x)|; normal density for df > 1e8.
+   * @param {number} x Quantile.
+   * @param {number} df Degrees of freedom (df > 0).
+   * @param {number} ncp Non-centrality parameter.
+   * @returns {number} Density.
+   */
+  function dtNoncentral(x, df, ncp) {
+    var u;
+    if (isNaN(x) || isNaN(df) || isNaN(ncp)) return NaN;
+    if (df <= 0.0) return NaN;
+    if (ncp === 0.0) return dt(x, df);
+    if (!isFinite(x)) return 0;
+    if (!isFinite(df) || df > 1e8) return dnorm(x - ncp);
+    if (Math.abs(x) > Math.sqrt(df * DBL_EPS)) {
+      u =
+        Math.log(df) -
+        Math.log(Math.abs(x)) +
+        Math.log(Math.abs(pnt(x * Math.sqrt((df + 2) / df), df + 2, ncp, true) - pnt(x, df, ncp, true)));
+    } else {
+      u = lgamma((df + 1) / 2) - lgamma(df / 2) - (M_LN_SQRT_PI + 0.5 * (Math.log(df) + ncp * ncp));
+    }
+    return Math.exp(u);
   }
 
   /**************************************/
@@ -2531,14 +2939,19 @@ var jsn = jsn || {};
       var s = sd === undefined ? 1 : sd;
       return dnorm((x - (mean || 0)) / s) / s;
     },
-    /** jsn.pt(q, df, ncp = 0): t distribution function (central if ncp is omitted). */
-    pt: function (q, df, ncp) {
-      return pt(q, df, ncp === undefined ? 0 : ncp);
+    /** jsn.dt(x, df, ncp = 0): t density (central if ncp is omitted or 0). */
+    dt: function (x, df, ncp) {
+      if (ncp === undefined) return dt(x, df);
+      return dtNoncentral(x, df, ncp);
     },
-    /** jsn.qt(p, df, ncp = 0): t quantile. */
-    qt: function (p, df, ncp) {
-      if (!ncp) return qt(p, df);
-      return qtNoncentral(p, df, ncp);
+    /** jsn.pt(q, df, ncp = 0, lowerTail = true): t distribution function (central if ncp is omitted or 0). */
+    pt: function (q, df, ncp, lowerTail) {
+      return pt(q, df, ncp, lowerTail);
+    },
+    /** jsn.qt(p, df, ncp = 0, lowerTail = true): t quantile (central if ncp is omitted or 0). */
+    qt: function (p, df, ncp, lowerTail) {
+      if (ncp === undefined || (ncp === 0 && df >= 1)) return qt(p, df, lowerTail);
+      return qtNoncentral(p, df, ncp, lowerTail);
     },
     /** jsn.pf(q, df1, df2, ncp = 0): F distribution function. */
     pf: function (q, df1, df2, ncp) {
@@ -2558,7 +2971,7 @@ var jsn = jsn || {};
   jsn.dnorm = publicOverrides.dnorm;
   jsn.pnorm = publicOverrides.pnorm;
   jsn.qnorm = publicOverrides.qnorm;
-  jsn.dt = dt;
+  jsn.dt = publicOverrides.dt;
   jsn.pt = publicOverrides.pt;
   jsn.qt = publicOverrides.qt;
   jsn.dgamma = dgamma;
