@@ -18,5 +18,5 @@ for (const [name, cases] of Object.entries(reference.cases)) {
   }
 }
 reference.generated = new Date().toISOString().slice(0, 10);
-fs.writeFileSync(file, JSON.stringify(reference, null, 1) + "\n");
+fs.writeFileSync(file, JSON.stringify(reference, null, 2) + "\n");
 console.log(`reference.json updated (${changed} case(s) changed)`);
