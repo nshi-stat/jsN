@@ -9,10 +9,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `betain`, `pbeta` and `pbetaExt`: return NaN for NaN arguments instead of not terminating (#1).
 - `lgamma`: for z <= 0, return log|Gamma(z)| as in R (+Infinity at z = 0, -1, -2, ...; reflection formula
   otherwise) instead of 0, and NaN for NaN (#1).
+- `qt`: refine the Hill (1970) approximation with Taylor/Newton steps as in R's `qt()`. Before, the result was the
+  Hill approximation only, with relative errors up to about 3e-6 (e.g. df = 3) (#3).
+- `pt` (noncentral): follow R's `pnt()` (series stopped at an absolute error of 1e-12, up to 1000 terms, normal
+  approximation for very large df or ncp) (#3).
+- `pt` (central), `dt` and `lbeta`: R's algorithms (`pt.c`, Loader's saddle-point form in `dt.c`, `lbeta.c`), which
+  are accurate in the far tails and for large df (#3).
+- `dt`, `pt` and `qt`: NaN for invalid arguments (NaN, df <= 0, p outside [0, 1]); `qt(0)` = -Inf and `qt(1)` = Inf;
+  `df = Inf` gives the normal distribution (#3).
+- Because the web apps use these functions, power and continuous sample sizes change slightly (relative change up
+  to about 4e-7 over 22,300 checked inputs; at most 1.9e-7 in `tests/reference.json`). No rounded-up sample size
+  changed. `tests/reference.json` was regenerated with `npm run update-reference` (#3).
+- `tests/update-reference.js`: keep the 2-space indentation of `tests/reference.json`.
 
 ### Added
 - `tests/special-functions.test.js` and `tests/reference/special_functions.R`: special functions compared with
   reference values computed in R (#1).
+- `jsn.pt(q, df, ncp, lowerTail)` and `jsn.qt(p, df, ncp, lowerTail)`: optional `lowerTail` argument (default
+  `true`), as `lower.tail` in R (#3).
+- `jsn.dt(x, df, ncp)`: noncentral t density (R's `dnt()`); `jsn.qt` with `ncp` follows R's `qnt()` (#3).
+- `tests/t-distribution.test.js` and `tests/reference/t_distribution.R`: central and noncentral t density,
+  distribution and quantile functions compared with R (#3).
 
 ## [v20261116] - 2026-11-16
 
