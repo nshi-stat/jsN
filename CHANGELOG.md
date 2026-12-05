@@ -21,6 +21,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to about 4e-7 over 22,300 checked inputs; at most 1.9e-7 in `tests/reference.json`). No rounded-up sample size
   changed. `tests/reference.json` was regenerated with `npm run update-reference` (#3).
 - `tests/update-reference.js`: keep the 2-space indentation of `tests/reference.json`.
+- `pnorm`: R's algorithm (`pnorm.c`, Cody 1969) instead of Hart et al. (1968) Algorithm 5666. Before, the relative
+  error in the lower tail was up to about 1e-8 (z around -7.5), the upper tail was computed as 1 - p, and the
+  result was 0 below z = -37 (#2).
+- `qnorm`: R's algorithm (`qnorm.c`, AS 241 by Wichura 1988) instead of Acklam's approximation, whose relative
+  error was up to about 1.2e-9 (#2).
+- `dnorm`: R's algorithm (`dnorm.c`), with full relative accuracy for |x| >= 5 (#2).
+- `dnorm`, `pnorm` and `qnorm`: NaN for invalid arguments (NaN, sd < 0, p outside [0, 1]); sd = 0 gives a point mass
+  at the mean; `qnorm(0)` = -Inf and `qnorm(1)` = Inf, as in R (#2).
+- Because the web apps use these functions, power and continuous sample sizes change slightly (relative change up
+  to about 4e-8 over 36,000 checked inputs; at most 4.7e-9 in `tests/reference.json`). Rounded-up sample sizes
+  changed only for extreme inputs where the sample size was in the millions or more (e.g. 18,711,270 to 18,711,269
+  in `pairBin`). `tests/reference.json` was regenerated (#2).
+- `THIRD_PARTY_NOTICES.md` and the header of `statlib.js`: list the parts now ported from R's nmath library
+  (normal and t distributions, `lbeta`) (#2, #3).
 
 ### Added
 - `tests/special-functions.test.js` and `tests/reference/special_functions.R`: special functions compared with
@@ -30,6 +44,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `jsn.dt(x, df, ncp)`: noncentral t density (R's `dnt()`); `jsn.qt` with `ncp` follows R's `qnt()` (#3).
 - `tests/t-distribution.test.js` and `tests/reference/t_distribution.R`: central and noncentral t density,
   distribution and quantile functions compared with R (#3).
+- `jsn.pnorm(q, mean, sd, lowerTail)` and `jsn.qnorm(p, mean, sd, lowerTail)`: optional `lowerTail` argument
+  (default `true`), as `lower.tail` in R (#2).
+- `tests/normal-distribution.test.js` and `tests/reference/normal_distribution.R`: normal density, distribution and
+  quantile functions compared with R (#2).
 
 ## [v20261116] - 2026-11-16
 

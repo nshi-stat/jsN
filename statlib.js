@@ -26,15 +26,15 @@
 //
 // Parts derived from third-party code or published algorithms (details in the comment of each
 // function and in THIRD_PARTY_NOTICES.md; the full text of the GPL is in COPYING.txt):
-//   qnorm          rational approximation by Peter J. Acklam (published for free use)
-//   pnorm          Hart et al. (1968) Algorithm 5666 (West, 2005)
+//   dnorm, pnorm, qnorm, dt, pt, qt (central and noncentral), lbeta
+//                  ports of R's nmath library (dnorm.c, pnorm.c [Cody 1969], qnorm.c [AS 241, Wichura 1988],
+//                  dt.c, pt.c, pnt.c [AS 243, Lenth 1989], qt.c [Hill 1970], qnt.c, dnt.c, lbeta.c and their
+//                  helpers; Copyright (C) 1998 Ross Ihaka; Copyright (C) 2000- The R Core Team;
+//                  GNU GPL version 2 or later)
 //   lgamma         Lanczos approximation (g = 7, 9 terms)
 //   betain         Algorithm AS 63 (Majumder and Bhattacharjee, 1973), based on John Burkardt's C version
 //                  (MIT licence; earlier versions GNU LGPL)
 //   qbeta          Algorithm AS 109 (Cran, Martin and Thomas, 1977), as above
-//   pt             Algorithm AS 243 (Lenth, 1989), as above
-//   qt             Hill (1970) Algorithm 396, based on R's nmath/qt.c (Copyright (C) 1998 Ross Ihaka;
-//                  Copyright (C) 2000- The R Core Team; GNU GPL version 2 or later)
 //   bvnu, pmvnorm  Alan Genz's BVNU / MVNDST (BSD-style licence; the full text is given before bvnu)
 // All of these licences are compatible with the GNU GPL version 3, under which this file is distributed.
 
@@ -347,135 +347,297 @@ var jsn = jsn || {};
 
   /**************************************/
   // Normal distribution
-  /**************************************/
-
-  /**
-   * @brief Density of the standard normal distribution.
-   * @details Exported as jsn.dnorm(x, mean = 0, sd = 1).
-   * @param {number} x Quantile.
-   * @returns {number} Density.
-   */
-  function dnorm(x) {
-    return Math.exp((-x * x) / 2.0) / Math.sqrt(2.0 * Math.PI);
-  }
-
-  /**
-   * @brief Distribution function of the standard normal distribution.
-   * @details Hart et al. (1968) Algorithm 5666 (double precision). Exported as jsn.pnorm(q, mean = 0, sd = 1).
-   * @param {number} z Quantile.
-   * @returns {number} Lower tail probability P(Z <= z).
-   * @see Hart JF et al. (1968). Computer Approximations. Wiley. West G (2005). Better approximations to cumulative normal functions. Wilmott Magazine, 70-76.
-   */
-  function pnorm(z) {
-    var zabs = Math.abs(z);
-    var p = 0;
-
-    if (z > 37.0) {
-      return 1.0;
-    } else if (z < -37.0) {
-      return 0.0;
-    } else {
-      if (zabs < 7.071) {
-        p =
-          (Math.exp(-0.5 * zabs * zabs) *
-            ((((((0.3526249659989109e-1 * zabs + 0.7003830644436881) * zabs + 6.37396220353165) * zabs +
-              33.912866078383) *
-              zabs +
-              112.0792914978709) *
-              zabs +
-              221.2135961699311) *
-              zabs +
-              220.2068679123761)) /
-          (((((((0.8838834764831844e-1 * zabs + 1.755667163182642) * zabs + 16.06417757920695) * zabs +
-            86.78073220294608) *
-            zabs +
-            296.5642487796737) *
-            zabs +
-            637.3336333788311) *
-            zabs +
-            793.8265125199484) *
-            zabs +
-            440.4137358247522);
-      } else {
-        p =
-          Math.exp(-0.5 * zabs * zabs) /
-          2.506628274631001 /
-          (zabs + 1.0 / (zabs + 2.0 / (zabs + 3.0 / (zabs + 4.0 / (zabs + 0.65)))));
-      }
-
-      if (z < 0.0) {
-        return p;
-      } else {
-        return 1.0 - p;
-      }
-    }
-  }
-
-  /**
-   * @brief Quantile of the standard normal distribution.
-   * @details Rational approximation by Peter J. Acklam (relative error about 1.15e-9). Exported as
-   * jsn.qnorm(p, mean = 0, sd = 1).
-   * @param {number} p Lower tail probability.
-   * @returns {number} Quantile.
-   * @see Acklam PJ. An algorithm for computing the inverse normal cumulative distribution function.
-   * Archived copy: https://web.archive.org/web/20151030215612/http://home.online.no/~pjacklam/notes/invnorm/
-   * (the original page is no longer available).
-   */
-  function qnorm(p) {
-    var q;
-
-    // Rational approximation for lower region:
-    if (p < 0.02425) {
-      q = Math.sqrt(-2 * Math.log(p));
-      return (
-        (((((-7.784894002430293e-3 * q - 3.223964580411365e-1) * q - 2.400758277161838) * q - 2.549732539343734) * q +
-          4.374664141464968) *
-          q +
-          2.938163982698783) /
-        ((((7.784695709041462e-3 * q + 3.224671290700398e-1) * q + 2.445134137142996) * q + 3.754408661907416) * q + 1)
-      );
-    }
-
-    // Rational approximation for upper region:
-    if (p > 0.97575) {
-      q = Math.sqrt(-2 * Math.log(1 - p));
-      return (
-        -(
-          ((((-7.784894002430293e-3 * q - 3.223964580411365e-1) * q - 2.400758277161838) * q - 2.549732539343734) * q +
-            4.374664141464968) *
-            q +
-          2.938163982698783
-        ) /
-        ((((7.784695709041462e-3 * q + 3.224671290700398e-1) * q + 2.445134137142996) * q + 3.754408661907416) * q + 1)
-      );
-    }
-
-    // Rational approximation for central region:
-    q = p - 0.5;
-    var r = q * q;
-    return (
-      ((((((-3.969683028665376e1 * r + 2.209460984245205e2) * r - 2.759285104469687e2) * r + 1.38357751867269e2) * r -
-        3.066479806614716e1) *
-        r +
-        2.506628277459239) *
-        q) /
-      (((((-5.447609879822406e1 * r + 1.615858368580409e2) * r - 1.556989798598866e2) * r + 6.680131188771972e1) * r -
-        1.328068155288572e1) *
-        r +
-        1)
-    );
-  }
-
-  /**************************************/
-  // t distribution
+  // dnorm, pnorm and qnorm follow R's nmath/dnorm.c, pnorm.c and qnorm.c (Copyright (C) 1998 Ross Ihaka;
+  // Copyright (C) 2000- The R Core Team; GNU GPL version 2 or later).
   /**************************************/
 
   var M_LN_SQRT_2PI = 0.918938533204672741780329736406; // log(sqrt(2 * pi))
   var M_LN_SQRT_PI = 0.572364942924700087071713675677; // log(sqrt(pi))
   var M_1_SQRT_2PI = 0.398942280401432677939946059934; // 1 / sqrt(2 * pi)
   var M_SQRT_2DPI = 0.797884560802865355879892119869; // sqrt(2 / pi)
+  var M_SQRT_32 = 5.656854249492380195206754896838; // sqrt(32)
   var DBL_MIN = 2.2250738585072014e-308;
   var DBL_MAX = 1.7976931348623157e308;
+  // dnorm(x) underflows to 0 for |x| > sqrt(-2 log(2) (DBL_MIN_EXP + 1 - DBL_MANT_DIG)) = 38.567...
+  var DNORM_UNDERFLOW = Math.sqrt(2 * Math.LN2 * 1073);
+
+  /**
+   * @brief Density of the standard normal distribution.
+   * @details As in R's nmath/dnorm.c: for |x| >= 5, x is split as x1 + x2 (x1 with 16 fractional bits)
+   * so that exp(-x^2 / 2) keeps full relative accuracy. Exported as jsn.dnorm(x, mean = 0, sd = 1).
+   * @param {number} x Standardized quantile (x - mean) / sd.
+   * @param {number} [sigma=1] Standard deviation (the density is divided by it).
+   * @returns {number} Density (0 for x = +-Infinity, NaN for NaN).
+   */
+  function dnorm(x, sigma) {
+    var s = sigma === undefined ? 1 : sigma;
+    if (isNaN(x)) return NaN;
+    x = Math.abs(x);
+    if (x < 5) return (M_1_SQRT_2PI * Math.exp(-0.5 * x * x)) / s;
+    if (x > DNORM_UNDERFLOW) return 0;
+    var x1 = Math.round(x * 65536) / 65536;
+    var x2 = x - x1;
+    return (M_1_SQRT_2PI / s) * (Math.exp(-0.5 * x1 * x1) * Math.exp((-0.5 * x2 - x1) * x2));
+  }
+
+  // Coefficients of Cody (1969) used in R's nmath/pnorm.c
+  var PNORM_A = [
+    2.2352520354606839287, 161.02823106855587881, 1067.6894854603709582, 18154.981253343561249, 0.065682337918207449113
+  ];
+  var PNORM_B = [47.20258190468824187, 976.09855173777669322, 10260.932208618978205, 45507.789335026729956];
+  var PNORM_C = [
+    0.39894151208813466764, 8.8831497943883759412, 93.506656132177855979, 597.27027639480026226, 2494.5375852903726711,
+    6848.1904505362823326, 11602.651437647350124, 9842.7148383839780218, 1.0765576773720192317e-8
+  ];
+  var PNORM_D = [
+    22.266688044328115691, 235.38790178262499861, 1519.377599407554805, 6485.558298266760755, 18615.571640885098091,
+    34900.952721145977266, 38912.003286093271411, 19685.429676859990727
+  ];
+  var PNORM_P = [
+    0.21589853405795699, 0.1274011611602473639, 0.022235277870649807, 0.001421619193227893466, 2.9112874951168792e-5,
+    0.02307344176494017303
+  ];
+  var PNORM_Q = [
+    1.28426009614491121, 0.468238212480865118, 0.0659881378689285515, 0.00378239633202758244, 7.29751555083966205e-5
+  ];
+
+  /**
+   * @brief Distribution function of the standard normal distribution.
+   * @details As in R's nmath/pnorm.c (pnorm_both): Cody (1969) rational Chebyshev approximations, with
+   * exp(-x^2 / 2) split as in dnorm for full relative accuracy in the tails. Exported as
+   * jsn.pnorm(q, mean = 0, sd = 1, lowerTail = true).
+   * @param {number} x Quantile.
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(Z <= x), or P(Z > x) if lowerTail is false (NaN for NaN).
+   * @see Cody WJ (1969). Rational Chebyshev approximations for the error function. Mathematics of Computation 23, 631-637.
+   */
+  function pnorm(x, lowerTail) {
+    var lower = lowerTail !== false;
+    var cum, ccum, xnum, xden, xsq, del, temp, i;
+    if (isNaN(x)) return NaN;
+    var y = Math.abs(x);
+    if (y <= 0.67448975) {
+      // |x| <= qnorm(3/4)
+      if (y > DBL_EPS * 0.5) {
+        xsq = x * x;
+        xnum = PNORM_A[4] * xsq;
+        xden = xsq;
+        for (i = 0; i < 3; i++) {
+          xnum = (xnum + PNORM_A[i]) * xsq;
+          xden = (xden + PNORM_B[i]) * xsq;
+        }
+      } else {
+        xnum = xden = 0.0;
+      }
+      temp = (x * (xnum + PNORM_A[3])) / (xden + PNORM_B[3]);
+      return lower ? 0.5 + temp : 0.5 - temp;
+    }
+    if (y <= M_SQRT_32) {
+      // qnorm(3/4) < |x| <= sqrt(32)
+      xnum = PNORM_C[8] * y;
+      xden = y;
+      for (i = 0; i < 7; i++) {
+        xnum = (xnum + PNORM_C[i]) * y;
+        xden = (xden + PNORM_D[i]) * y;
+      }
+      temp = (xnum + PNORM_C[7]) / (xden + PNORM_D[7]);
+    } else if ((lower && -38.4674 < x && x < 8.2924) || (!lower && -8.2924 < x && x < 38.4674)) {
+      // sqrt(32) < |x| < 38.4674 (the boundary of R >= 4.5.0; 37.5193 up to R 4.4.x): asymptotic form
+      xsq = 1.0 / (x * x);
+      xnum = PNORM_P[5] * xsq;
+      xden = xsq;
+      for (i = 0; i < 4; i++) {
+        xnum = (xnum + PNORM_P[i]) * xsq;
+        xden = (xden + PNORM_Q[i]) * xsq;
+      }
+      temp = (xsq * (xnum + PNORM_P[4])) / (xden + PNORM_Q[4]);
+      temp = (M_1_SQRT_2PI - temp) / y;
+    } else {
+      // the probability is 0 or 1 in double precision
+      return x > 0 === lower ? 1 : 0;
+    }
+    xsq = Math.floor(y * 16) / 16;
+    del = (y - xsq) * (y + xsq);
+    cum = Math.exp(-xsq * xsq * 0.5) * Math.exp(-del * 0.5) * temp; // P(Z <= -|x|)
+    ccum = 1.0 - cum;
+    if (x > 0) {
+      temp = cum;
+      cum = ccum;
+      ccum = temp;
+    }
+    return lower ? cum : ccum;
+  }
+
+  /**
+   * @brief Quantile of the standard normal distribution.
+   * @details As in R's nmath/qnorm.c: Algorithm AS 241 (Wichura 1988, PPND16), relative accuracy about 1e-16,
+   * and for subnormal p the asymptotic formula of Maechler (2022).
+   * Exported as jsn.qnorm(p, mean = 0, sd = 1, lowerTail = true).
+   * @param {number} p Probability.
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
+   * @returns {number} Quantile; -Infinity / Infinity for p = 0 / 1 (reversed if lowerTail is false), NaN for p
+   * outside [0, 1] or NaN.
+   * @see Wichura MJ (1988). Algorithm AS 241: The percentage points of the normal distribution. Applied Statistics 37, 477-484.
+   * Maechler M (2022). Asymptotic tail formulas for gaussian quantiles. https://CRAN.R-project.org/package=DPQ/vignettes/qnorm-asymp.pdf
+   */
+  function qnorm(p, lowerTail) {
+    var lower = lowerTail !== false;
+    var q, r, val;
+    if (isNaN(p) || p < 0 || p > 1) return NaN;
+    if (p === 0) return lower ? -Infinity : Infinity;
+    if (p === 1) return lower ? Infinity : -Infinity;
+    var pLower = lower ? p : 0.5 - p + 0.5; // lower tail probability
+    q = pLower - 0.5;
+    if (Math.abs(q) <= 0.425) {
+      // 0.075 <= p <= 0.925
+      r = 0.180625 - q * q;
+      return (
+        (q *
+          (((((((r * 2509.0809287301226727 + 33430.575583588128105) * r + 67265.770927008700853) * r +
+            45921.953931549871457) *
+            r +
+            13731.693765509461125) *
+            r +
+            1971.5909503065514427) *
+            r +
+            133.14166789178437745) *
+            r +
+            3.387132872796366608)) /
+        (((((((r * 5226.495278852854561 + 28729.085735721942674) * r + 39307.89580009271061) * r +
+          21213.794301586595867) *
+          r +
+          5394.1960214247511077) *
+          r +
+          687.1870074920579083) *
+          r +
+          42.313330701600911252) *
+          r +
+          1.0)
+      );
+    }
+    // r = sqrt(-log(min(p, 1 - p))), where the smaller tail probability is taken from the argument directly
+    var pSmall = q > 0 ? (lower ? 0.5 - p + 0.5 : p) : pLower;
+    var lp = Math.log(pSmall);
+    r = Math.sqrt(-lp);
+    if (r <= 5.0) {
+      // min(p, 1 - p) >= exp(-25)
+      r -= 1.6;
+      val =
+        (((((((r * 7.7454501427834140764e-4 + 0.0227238449892691845833) * r + 0.24178072517745061177) * r +
+          1.27045825245236838258) *
+          r +
+          3.64784832476320460504) *
+          r +
+          5.7694972214606914055) *
+          r +
+          4.6303378461565452959) *
+          r +
+          1.42343711074968357734) /
+        (((((((r * 1.05075007164441684324e-9 + 5.475938084995344946e-4) * r + 0.0151986665636164571966) * r +
+          0.14810397642748007459) *
+          r +
+          0.68976733498510000455) *
+          r +
+          1.6763848301838038494) *
+          r +
+          2.05319162663775882187) *
+          r +
+          1.0);
+    } else if (r <= 27) {
+      // exp(-729) <= min(p, 1 - p) < exp(-25)
+      r -= 5.0;
+      val =
+        (((((((r * 2.01033439929228813265e-7 + 2.71155556874348757815e-5) * r + 0.0012426609473880784386) * r +
+          0.026532189526576123093) *
+          r +
+          0.29656057182850489123) *
+          r +
+          1.7848265399172913358) *
+          r +
+          5.4637849111641143699) *
+          r +
+          6.6579046435011037772) /
+        (((((((r * 2.04426310338993978564e-15 + 1.4215117583164458887e-7) * r + 1.8463183175100546818e-5) * r +
+          7.868691311456132591e-4) *
+          r +
+          0.0148753612908506148525) *
+          r +
+          0.13692988092273580531) *
+          r +
+          0.59983220655588793769) *
+          r +
+          1.0);
+    } else {
+      // min(p, 1 - p) < exp(-729) (subnormal p): asymptotic expansion of Maechler (2022) as in R >= 4.3.0
+      var s2 = -2 * lp;
+      var x2 = s2 - Math.log(2 * Math.PI * s2);
+      x2 = s2 - Math.log(2 * Math.PI * x2) - 2 / (2 + x2);
+      x2 = s2 - Math.log(2 * Math.PI * x2) + 2 * log1p(-(1 - 1 / (4 + x2)) / (2 + x2));
+      x2 = s2 - Math.log(2 * Math.PI * x2) + 2 * log1p(-(1 - (1 - 5 / (6 + x2)) / (4 + x2)) / (2 + x2));
+      x2 =
+        s2 - Math.log(2 * Math.PI * x2) + 2 * log1p(-(1 - (1 - (5 - 9 / (8 + x2)) / (6 + x2)) / (4 + x2)) / (2 + x2));
+      val = Math.sqrt(x2);
+    }
+    return q < 0.0 ? -val : val;
+  }
+
+  /**
+   * @brief Normal density with mean and standard deviation, with R's handling of special values.
+   * @param {number} x Quantile.
+   * @param {number} mean Mean.
+   * @param {number} sd Standard deviation (sd < 0 gives NaN; sd = 0 gives a point mass at mean).
+   * @returns {number} Density.
+   */
+  function dnormGeneral(x, mean, sd) {
+    if (isNaN(x) || isNaN(mean) || isNaN(sd)) return NaN;
+    if (sd < 0) return NaN;
+    if (!isFinite(sd)) return 0;
+    if (!isFinite(x) && mean === x) return NaN;
+    if (sd === 0) return x === mean ? Infinity : 0;
+    var z = (x - mean) / sd;
+    if (!isFinite(z)) return 0;
+    return dnorm(z, sd);
+  }
+
+  /**
+   * @brief Normal distribution function with mean and standard deviation, with R's handling of special values.
+   * @param {number} q Quantile.
+   * @param {number} mean Mean.
+   * @param {number} sd Standard deviation (sd < 0 gives NaN; sd = 0 gives a point mass at mean).
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} Probability.
+   */
+  function pnormGeneral(q, mean, sd, lowerTail) {
+    var lower = lowerTail !== false;
+    if (isNaN(q) || isNaN(mean) || isNaN(sd)) return NaN;
+    if (!isFinite(q) && mean === q) return NaN;
+    if (sd < 0) return NaN;
+    if (sd === 0) return q < mean === lower ? 0 : 1;
+    var z = (q - mean) / sd;
+    if (!isFinite(z)) return q < mean === lower ? 0 : 1;
+    return pnorm(z, lower);
+  }
+
+  /**
+   * @brief Normal quantile with mean and standard deviation, with R's handling of special values.
+   * @param {number} p Probability.
+   * @param {number} mean Mean.
+   * @param {number} sd Standard deviation (sd < 0 gives NaN; sd = 0 gives mean).
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
+   * @returns {number} Quantile.
+   */
+  function qnormGeneral(p, mean, sd, lowerTail) {
+    if (isNaN(p) || isNaN(mean) || isNaN(sd)) return NaN;
+    if (p < 0 || p > 1) return NaN;
+    if (p === 0 || p === 1) return qnorm(p, lowerTail);
+    if (sd < 0) return NaN;
+    if (sd === 0) return mean;
+    return mean + sd * qnorm(p, lowerTail);
+  }
+
+  /**************************************/
+  // t distribution
+  /**************************************/
 
   /**
    * @private
@@ -2919,25 +3081,21 @@ var jsn = jsn || {};
 
   /**************************************/
   // Wrappers that add R-style optional arguments to the exported functions
-  // (without the optional arguments the original function is called, so results are unchanged)
+  // (R's defaults are used for omitted arguments)
   /**************************************/
 
   var publicOverrides = {
-    /** jsn.pnorm(q, mean = 0, sd = 1): normal distribution function. */
-    pnorm: function (q, mean, sd) {
-      if (arguments.length < 2) return pnorm(q);
-      return pnorm((q - (mean || 0)) / (sd === undefined ? 1 : sd));
+    /** jsn.pnorm(q, mean = 0, sd = 1, lowerTail = true): normal distribution function. */
+    pnorm: function (q, mean, sd, lowerTail) {
+      return pnormGeneral(q, mean == null ? 0 : mean, sd == null ? 1 : sd, lowerTail);
     },
-    /** jsn.qnorm(p, mean = 0, sd = 1): normal quantile. */
-    qnorm: function (p, mean, sd) {
-      if (arguments.length < 2) return qnorm(p);
-      return (mean || 0) + (sd === undefined ? 1 : sd) * qnorm(p);
+    /** jsn.qnorm(p, mean = 0, sd = 1, lowerTail = true): normal quantile. */
+    qnorm: function (p, mean, sd, lowerTail) {
+      return qnormGeneral(p, mean == null ? 0 : mean, sd == null ? 1 : sd, lowerTail);
     },
     /** jsn.dnorm(x, mean = 0, sd = 1): normal density. */
     dnorm: function (x, mean, sd) {
-      if (arguments.length < 2) return dnorm(x);
-      var s = sd === undefined ? 1 : sd;
-      return dnorm((x - (mean || 0)) / s) / s;
+      return dnormGeneral(x, mean == null ? 0 : mean, sd == null ? 1 : sd);
     },
     /** jsn.dt(x, df, ncp = 0): t density (central if ncp is omitted or 0). */
     dt: function (x, df, ncp) {
