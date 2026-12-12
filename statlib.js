@@ -26,11 +26,14 @@
 //
 // Parts derived from third-party code or published algorithms (details in the comment of each
 // function and in THIRD_PARTY_NOTICES.md; the full text of the GPL is in COPYING.txt):
-//   dnorm, pnorm, qnorm, dt, pt, qt (central and noncentral), lbeta
+//   dnorm, pnorm, qnorm, dt, pt, qt (central and noncentral), lbeta, dgamma, pgamma, qgamma, dchisq, pchisq,
+//   qchisq (central and noncentral)
 //                  ports of R's nmath library (dnorm.c, pnorm.c [Cody 1969], qnorm.c [AS 241, Wichura 1988],
-//                  dt.c, pt.c, pnt.c [AS 243, Lenth 1989], qt.c [Hill 1970], qnt.c, dnt.c, lbeta.c and their
-//                  helpers; Copyright (C) 1998 Ross Ihaka; Copyright (C) 2000- The R Core Team;
-//                  GNU GPL version 2 or later)
+//                  dt.c, pt.c, pnt.c [AS 243, Lenth 1989], qt.c [Hill 1970], qnt.c, dnt.c, lbeta.c,
+//                  dgamma.c, dpois.c [Catherine Loader], pgamma.c [Morten Welinder], qgamma.c [AS 91, Best and
+//                  Roberts 1975], dnchisq.c, pnchisq.c [AS 275, Ding 1992], qnchisq.c, bd0.c and their helpers;
+//                  Copyright (C) 1998 Ross Ihaka; Copyright (C) 2000- The R Core Team; Copyright (C) 2005-6
+//                  Morten Welinder; GNU GPL version 2 or later)
 //   lgamma         Lanczos approximation (g = 7, 9 terms)
 //   betain         Algorithm AS 63 (Majumder and Bhattacharjee, 1973), based on John Burkardt's C version
 //                  (MIT licence; earlier versions GNU LGPL)
@@ -1197,24 +1200,852 @@ var jsn = jsn || {};
 
   /**************************************/
   // Gamma and chi-squared distributions
+  // dgamma, pgamma, qgamma, dchisq, pchisq and qchisq (central and noncentral) follow R's nmath/dgamma.c,
+  // dpois.c (Catherine Loader), bd0.c (ebd0 by Morten Welinder), pgamma.c (Morten Welinder), qgamma.c (AS 91),
+  // dnchisq.c, pnchisq.c (AS 275) and qnchisq.c (Copyright (C) 1998 Ross Ihaka; Copyright (C) 2000- The R Core
+  // Team; Copyright (C) 2005-6 Morten Welinder; GNU GPL version 2 or later).
   /**************************************/
+
+  var M_SQRT_2PI = 2.506628274631000502415765284811; // sqrt(2 * pi)
+  var X_LRG = 2.86111748575702815380240589208115399625e307; // 2^1023 / pi
+  var PG_SCALEFACTOR = Math.pow(2, 256);
+  var PG_M_CUTOFF = (Math.LN2 * 1024) / DBL_EPS; // log(2) * DBL_MAX_EXP / DBL_EPSILON
+
+  /**
+   * @private
+   * @brief x * 2^k without intermediate overflow or underflow of 2^k.
+   * @param {number} x Number.
+   * @param {number} k Integer exponent.
+   * @returns {number} x * 2^k.
+   */
+  function ldexp(x, k) {
+    while (k > 1000) {
+      x *= Math.pow(2, 1000);
+      k -= 1000;
+    }
+    while (k < -1000) {
+      x *= Math.pow(2, -1000);
+      k += 1000;
+    }
+    return x * Math.pow(2, k);
+  }
+
+  /**
+   * @private
+   * @brief Split a positive finite number as r * 2^e with r in [0.5, 1) (C's frexp).
+   * @param {number} v Positive finite number.
+   * @returns {number[]} [r, e].
+   */
+  function frexp(v) {
+    var e = Math.floor(Math.log(v) / Math.LN2) + 1;
+    var r = ldexp(v, -e);
+    while (r < 0.5) {
+      r *= 2;
+      e--;
+    }
+    while (r >= 1) {
+      r /= 2;
+      e++;
+    }
+    return [r, e];
+  }
+
+  var BD0_SCALE = [
+    [0.6931471824645996, -1.9046542121259336e-9, -8.78318373858934e-17, 3.061840738529369e-24],
+    [0.6853040456771851, -4.2578264469739224e-8, -1.1723105396588968e-15, 6.20339263720161e-23],
+    [0.6773988008499146, 2.274189014883632e-8, 1.4411920431605914e-15, 7.046384546650164e-23],
+    [0.6699305772781372, -4.8293856025338755e-8, -8.664795531738382e-16, 7.049557660755325e-24],
+    [0.6624060869216919, -4.791602492559832e-8, -2.161508226230938e-15, 7.092968360825275e-23],
+    [0.6548244953155518, 6.237715233226027e-9, 1.1806699607549086e-16, 6.660323533535123e-25],
+    [0.6471850872039795, -4.220866856030625e-8, -1.3817589176253094e-15, -1.1159932395766606e-23],
+    [0.6400018930435181, -4.979170142860312e-8, 4.887013763907625e-16, 1.6847465694533583e-23],
+    [0.6327667236328125, -5.406177194799966e-8, -2.7224545250006775e-15, -2.9070780223955397e-23],
+    [0.6249561309814453, 3.285935434860221e-8, 1.201672936775467e-16, -8.668233185091897e-24],
+    [0.6181373596191406, -6.406189467789147e-11, 3.550580962335878e-18, -3.623679406748965e-25],
+    [0.6107416152954102, 4.229853800552519e-8, 1.548143293520366e-15, -5.446353118719766e-23],
+    [0.6032907962799072, 5.515817491641428e-8, 2.1193636784238266e-15, 1.247109826410663e-22],
+    [0.5963221788406372, 3.28135385530004e-9, -1.4033469816541837e-16, 5.544061982643074e-24],
+    [0.5893045663833618, 4.307998580088679e-8, -3.2446651600595306e-15, -2.569782398567476e-23],
+    [0.5822374820709229, -3.983067387025585e-8, 2.9387905513776885e-15, 1.6124430498687833e-22],
+    [0.5751199722290039, 2.242384056216906e-9, -2.204516403537114e-17, 4.078543753751354e-25],
+    [0.5685046911239624, 4.422870603093543e-8, 2.7879957109977287e-16, -9.741708794029408e-24],
+    [0.5618454217910767, 2.147161382026752e-8, 1.3374919170106156e-15, -2.326922260336506e-23],
+    [0.554580807685852, 4.57783499996367e-9, 2.633145912141026e-16, 2.070995903387998e-23],
+    [0.5478278398513794, -7.667999568639061e-9, 6.199095327775322e-16, 6.341979011056023e-24],
+    [0.5410289764404297, -3.7302321231891256e-8, -3.3801781496424835e-15, 1.4469198371142414e-22],
+    [0.5347557067871094, 4.382891916066001e-8, -8.601820749692393e-16, -8.775950563978016e-24],
+    [0.5278670787811279, 1.0839714903454478e-8, -4.480281248130319e-16, 3.8840996084516777e-23],
+    [0.5215104818344116, 4.2031594205127476e-8, 1.211009992711288e-15, -2.3206744819671555e-23],
+    [0.5145297050476074, -1.2322940889930578e-8, 2.820084495413274e-16, 1.880026562185923e-23],
+    [0.5080875158309937, -1.2297126872340414e-8, -4.295835588700959e-16, -1.8036626177499945e-23],
+    [0.5016034841537476, 5.9145378372704727e-8, 1.2728561033550608e-15, -5.824094430019416e-23],
+    [0.4950772523880005, 1.4409851090135817e-8, -6.381910184083422e-17, -3.500509376717118e-25],
+    [0.48910707235336304, 2.745798610703787e-8, -1.4470418644525664e-15, 4.211866896949939e-23],
+    [0.4824984669685364, 1.762245460668055e-8, 4.128675224747099e-16, 2.6082691866392177e-23],
+    [0.4764525294303894, -1.2470243504481004e-8, -9.162193924794196e-17, 3.765782542240376e-24],
+    [0.469759464263916, -5.450353945946063e-9, -4.304846960468561e-16, 2.074710343707083e-25],
+    [0.46363574266433716, -1.7013046527125653e-9, 7.601622738878589e-18, -2.0415879231895994e-25],
+    [0.4574742913246155, 6.943684516258486e-10, -2.5461310777374286e-17, 5.5412533419976475e-25],
+    [0.4512746334075928, 1.0731865174307131e-8, 6.374000219845047e-16, 3.901547318408994e-23],
+    [0.44503629207611084, 2.8650656958006948e-8, -9.155352545558342e-16, -4.7365878254772817e-23],
+    [0.43938833475112915, 2.6186132373595683e-8, 1.3619601577579505e-15, -5.2672794844240613e-23],
+    [0.4330751895904541, 1.9065733880552216e-8, 1.014319201479946e-15, 1.0145670737413337e-22],
+    [0.42735910415649414, -1.141359362577532e-8, 1.3242044582274781e-16, -1.0240055893684678e-23],
+    [0.42096930742263794, -1.2778508917676845e-8, 6.143525731270704e-16, 1.419242178938019e-23],
+    [0.4151833653450012, -7.767916088141646e-9, 5.955443124124071e-16, 2.732668133771502e-23],
+    [0.4093637466430664, 1.8807551072086426e-9, 1.9153331349462894e-16, -5.6208063158075e-24],
+    [0.40351009368896484, -2.0416603518924603e-8, -2.93405013148838e-16, 1.894346911970581e-24],
+    [0.39762192964553833, 1.0016001361634608e-9, 2.2863242352463633e-17, 9.458133611770764e-25],
+    [0.3916988968849182, 1.545909711353488e-8, 1.0962823446210085e-15, 3.108302239821126e-23],
+    [0.3864043951034546, -2.076412375373593e-9, 1.5073464810114547e-16, 7.412449454375094e-24],
+    [0.38041436672210693, -8.244395388601333e-9, 1.4866224964678982e-16, -3.927292740683968e-24],
+    [0.3743882179260254, 9.158529934438775e-9, 5.656919067358501e-16, 3.4213474905617904e-23],
+    [0.36900103092193604, -2.2253590969967263e-8, 6.231405399548338e-16, -2.1564751355837555e-23],
+    [0.36358463764190674, -2.6778728567933285e-8, -9.943908455716573e-16, -4.704929732945495e-24],
+    [0.35745590925216675, -2.033036139437172e-8, -1.5794492077344114e-15, 6.318678032068057e-23],
+    [0.3519763946533203, 2.850385882879891e-8, -9.566434575519799e-16, -6.409595040255684e-24],
+    [0.3464667797088623, -1.236265312343221e-8, -6.003368248279719e-16, -2.860901497105794e-24],
+    [0.3409265875816345, -6.110413286464222e-10, 1.7467136243918857e-17, 1.9962587429804357e-25],
+    [0.3353555202484131, 2.167272583619706e-8, -1.0918773497788125e-15, -3.047574780704126e-23],
+    [0.33045530319213867, -1.608884048209802e-8, -3.833435008838916e-16, -7.683741875124221e-24],
+    [0.3248254060745239, 2.801670362373443e-8, -2.0725720961098414e-16, 1.3160777896524739e-23],
+    [0.3191636800765991, 2.6222629401218e-8, -1.3995222573204161e-15, 8.599883909680833e-23],
+    [0.31418323516845703, 2.6826626253750874e-8, -9.792556373536439e-16, 2.2954960929108544e-23],
+    [0.3084607720375061, 1.368350943664609e-8, 5.591995050742643e-16, -1.1938701403427125e-23],
+    [0.3034266233444214, -8.629042369534545e-9, -5.222554219259392e-16, 3.228770766379237e-23],
+    [0.2983669638633728, 8.688424202318856e-9, 2.764116793423446e-16, -1.0171858868428321e-23],
+    [0.29255300760269165, -4.91631446664087e-9, 2.562284723960507e-16, -2.6341575505102177e-23],
+    [0.28743791580200195, -1.3782395669181824e-8, 7.29039351877645e-16, -4.431977943282236e-24],
+    [0.28229647874832153, 2.3770866164340987e-8, 6.449228392264254e-16, 3.417536976845211e-23],
+    [0.27712851762771606, 1.4733029018998423e-8, 6.793364114448283e-16, 3.593898034032222e-24],
+    [0.27193373441696167, -1.8933320689029642e-8, 7.77939410955583e-16, 2.591972424742619e-23],
+    [0.2667117714881897, 1.4300387263244119e-11, -7.458876800955772e-19, 4.247418782257993e-26],
+    [0.2622140049934387, 7.802219315067305e-9, 5.022431038767539e-16, -2.4063174816868367e-23],
+    [0.25694090127944946, 2.9618050234603288e-8, 7.279528203645545e-16, 2.638556081145549e-23],
+    [0.2516399025917053, -6.44787778725231e-9, 4.122028133693521e-16, 7.427559296153698e-24],
+    [0.2470736801624298, -1.9981829524340355e-9, -1.0909757890855787e-16, 6.236552089808213e-24],
+    [0.24171993136405945, 5.523085988556886e-9, -2.686547633696265e-16, -2.764495989170092e-24],
+    [0.23710808157920837, 1.0085374313462125e-8, -4.775626813761317e-16, 2.330620598032363e-23],
+    [0.231700599193573, -1.3946383603524737e-8, 1.0970921279709183e-17, 3.229909378627549e-25],
+    [0.22704219818115234, -6.451284839670279e-9, -4.2529947798112047e-16, -1.0260254677162862e-23],
+    [0.2223619818687439, 1.4110645096820917e-8, 6.025568981827254e-16, 1.9385180739531644e-23],
+    [0.21765980124473572, -8.286782815503102e-9, 5.232363919579781e-16, 5.078443538654066e-23],
+    [0.21214580535888672, -8.254218641923217e-9, 3.255553133321774e-16, 1.571430013634162e-23],
+    [0.20739519596099854, -1.6149279691290985e-9, 2.1131592679643073e-17, 1.4275617427027514e-24],
+    [0.20262190699577332, 8.597639933327628e-9, -3.3804619056798137e-16, 2.5623235609364303e-24],
+    [0.19782572984695435, 1.348296585490516e-8, -3.2024568730231384e-16, -2.5712252251631252e-23],
+    [0.1930064558982849, 9.956859781112826e-10, 9.001674563844606e-17, -3.754797654135173e-24],
+    [0.1889725625514984, 4.2415360113068346e-9, 3.8086815297465933e-16, -2.1147402916208568e-23],
+    [0.18411031365394592, 6.931054841174955e-9, -3.4784858522920016e-16, 2.4665943434547742e-23],
+    [0.17922431230545044, 5.0739235035734964e-9, 3.2221329189922637e-16, -1.0379009008973928e-23],
+    [0.17431432008743286, 3.794385250444066e-9, 3.190066898587176e-16, 2.0292714723890484e-23],
+    [0.17020416259765625, 3.4223344158590407e-9, -1.8846416901959178e-16, 1.1415315069779235e-23],
+    [0.16524958610534668, -1.3210039284672348e-8, -2.3213954359040806e-16, 3.043054213286757e-24],
+    [0.1602703034877777, 6.007922159767531e-9, -7.521047737154288e-17, -1.2649106048711768e-25],
+    [0.15610191226005554, -1.2301535790015805e-8, 3.0175617567361414e-16, -8.633806506327147e-24],
+    [0.15191605687141418, -1.4845571882915465e-8, -3.265830289949929e-16, -1.5268151962784823e-23],
+    [0.14686977863311768, -4.6748995785605985e-9, -4.294291341758996e-16, 1.328295982896899e-23],
+    [0.142645001411438, 9.186472027522541e-9, -8.049373155998929e-16, 1.437998766909278e-23],
+    [0.1384023129940033, 9.86511672351753e-9, -8.837306496940929e-16, 7.295324909194215e-24],
+    [0.1332872211933136, 9.990350768873668e-10, 3.316946610734358e-17, 2.7351440526086287e-24],
+    [0.129004567861557, -7.46120853989396e-9, -6.212113165383437e-16, 1.855187264989731e-24],
+    [0.12470348179340363, -3.2924463155836747e-9, -7.404120132741752e-17, 1.3246955625609024e-24],
+    [0.12038381397724152, 3.3791991427278845e-9, 1.6214981996371606e-16, -6.00070673940474e-24],
+    [0.11604541540145874, 3.5638392237302696e-10, -7.354219635108878e-18, 7.794312440645008e-26],
+    [0.11168810725212097, 3.136765958089427e-9, -8.994406293238225e-19, -7.920937558182207e-26],
+    [0.10731174051761627, -4.728527791542092e-9, -4.2976339455270984e-16, 5.351143287258107e-24],
+    [0.10291612148284912, 2.8332007850906393e-9, 4.925742757234052e-17, 2.794436810397303e-24],
+    [0.09850110113620758, 4.970725164810119e-9, 4.130512756847049e-16, 6.313449560595865e-25],
+    [0.09406651556491852, -6.525850970717784e-9, -1.3492816627243298e-16, -9.079650179574527e-24],
+    [0.08961215615272522, 2.5369617517867482e-9, 1.6110664594961319e-16, -5.189504504486964e-24],
+    [0.08603434264659882, -5.304795713811927e-9, 5.127575488441481e-17, 1.463615545692133e-24],
+    [0.08154398202896118, 2.0112156384755053e-9, 8.065769331577608e-17, -3.0150319017810437e-24],
+    [0.07703337073326111, 5.7495661565099e-9, -2.503851097302985e-16, -1.846143093040508e-23],
+    [0.07250232994556427, 1.177662634077592e-9, -3.525476857925506e-17, 1.3164077898906505e-24],
+    [0.0688626617193222, -7.043545302565235e-9, 2.49712406751501e-16, 1.0686882487619963e-23],
+    [0.06429435312747955, -2.422082090447475e-9, -2.0555896149129847e-16, 8.602907613530545e-24],
+    [0.0606246218085289, 7.905943261166115e-12, -8.270443345471096e-19, -2.3533820836754142e-26],
+    [0.056018441915512085, -5.139745296034448e-10, -3.811651571366802e-17, 1.9072195442219776e-24],
+    [0.052318163216114044, -3.5574325707443677e-9, 9.191155834145393e-17, -5.321463973420977e-24],
+    [0.04767347127199173, -1.8026349302147082e-9, 1.0329634289704177e-16, -2.2283569301283993e-24],
+    [0.04394212365150452, -1.795005699634089e-9, -5.3817402974104447e-17, -1.3996196977941442e-24],
+    [0.040196798741817474, 3.8451930528538014e-10, -2.4485452721520977e-17, -7.386769024377949e-26],
+    [0.0354953333735466, -3.5901653872016936e-10, -2.073207767866976e-17, -2.412097216555168e-26],
+    [0.0317181795835495, 6.87235046648027e-10, -6.430478093749473e-18, 1.3508692031871337e-25],
+    [0.02792670577764511, 7.568773385813188e-10, -4.22031585165944e-17, 2.534760563692782e-24],
+    [0.02412080392241478, -1.1255707477175747e-9, 4.89700584100947e-17, 1.4172214525647275e-24],
+    [0.01934296265244484, 1.9068610579431322e-10, -1.0635946218849709e-17, -5.300489542457734e-25],
+    [0.015504186972975731, -4.3701048335620385e-10, 6.61106154763715e-18, 2.5398086818405174e-25],
+    [0.01165061630308628, 9.168890091615367e-10, -1.5848697818454755e-17, -1.350491609984469e-24],
+    [0.007782140746712685, -3.046577434773212e-10, 7.793435996762285e-18, 4.660100148208369e-25],
+    [0.0038986406289041042, -2.1324678134426733e-10, 1.2541658163801307e-19, 8.745035431740123e-27],
+    [0.0, 0.0, 0.0, 0.0]
+  ];
+
+  /**
+   * @private
+   * @brief x log(x / M) + M - x in two parts [yh, yl] (yh + yl), accurate also for large x and M (R's ebd0).
+   * @param {number} x First argument (x >= 0).
+   * @param {number} M Second argument (M >= 0).
+   * @returns {number[]} [yh, yl].
+   */
+  function ebd0(x, M) {
+    var yh = 0,
+      yl = 0;
+    function add1(d) {
+      var d1 = Math.floor(d + 0.5);
+      yh += d1;
+      yl += d - d1;
+    }
+    if (x === M) return [0, 0];
+    if (x === 0) return [M, 0];
+    if (M === 0) return [Infinity, 0];
+    if (M / x === Infinity) return [M, 0];
+    var re = frexp(M / x),
+      r = re[0],
+      e = re[1];
+    if (Math.LN2 * -e > 1 + DBL_MAX / x) return [Infinity, 0];
+    var i = Math.floor((r - 0.5) * 256 + 0.5);
+    var f = Math.floor(1024 / (0.5 + i / 256) + 0.5);
+    var fg = ldexp(f, -(e + 10));
+    if (fg === Infinity) return [Infinity, 0];
+    add1(-x * log1pmx((M * fg - x) / x));
+    if (fg === 1) return [yh, yl];
+    for (var j = 0; j < 4; j++) {
+      add1(x * BD0_SCALE[i][j]);
+      add1(-x * BD0_SCALE[0][j] * e);
+      if (!isFinite(yh)) return [Infinity, 0];
+    }
+    add1(M);
+    add1(-M * fg);
+    return [yh, yl];
+  }
+
+  /**
+   * @private
+   * @brief Continued fraction sum_{k >= 0} x^k / (i + k d) used by log1pmx and lgamma1p (R's logcf).
+   */
+  function logcf(x, i, d, eps) {
+    var c1 = 2 * d,
+      c2 = i + d,
+      c4 = c2 + d,
+      a1 = c2,
+      b1 = i * (c2 - i * x),
+      b2 = d * d * x,
+      a2 = c4 * c2 - b2,
+      c3;
+    b2 = c4 * b1 - i * b2;
+    while (Math.abs(a2 * b1 - a1 * b2) > Math.abs(eps * b1 * b2)) {
+      c3 = c2 * c2 * x;
+      c2 += d;
+      c4 += d;
+      a1 = c4 * a2 - c3 * a1;
+      b1 = c4 * b2 - c3 * b1;
+      c3 = c1 * c1 * x;
+      c1 += d;
+      c4 += d;
+      a2 = c4 * a1 - c3 * a2;
+      b2 = c4 * b1 - c3 * b2;
+      if (Math.abs(b2) > PG_SCALEFACTOR) {
+        a1 /= PG_SCALEFACTOR;
+        b1 /= PG_SCALEFACTOR;
+        a2 /= PG_SCALEFACTOR;
+        b2 /= PG_SCALEFACTOR;
+      } else if (Math.abs(b2) < 1 / PG_SCALEFACTOR) {
+        a1 *= PG_SCALEFACTOR;
+        b1 *= PG_SCALEFACTOR;
+        a2 *= PG_SCALEFACTOR;
+        b2 *= PG_SCALEFACTOR;
+      }
+    }
+    return a2 / b2;
+  }
+
+  /**
+   * @private
+   * @brief log(1 + x) - x, accurate also for small |x| (R's log1pmx).
+   */
+  function log1pmx(x) {
+    if (x > 1 || x < -0.79149064) return log1p(x) - x;
+    var r = x / (2 + x),
+      y = r * r;
+    if (Math.abs(x) < 1e-2) {
+      return r * ((((2 / 9) * y + 2 / 7) * y + 2 / 5) * y + 2 / 3) * y - r * x;
+    }
+    return r * (2 * y * logcf(y, 3, 2, 1e-14) - x);
+  }
+
+  // (zeta(i + 2) - 1) / (i + 2), i = 0, ..., 39 (R's lgamma1p)
+  var LGAMMA1P_COEFFS = [
+    0.3224670334241132182362075833230126, 0.6735230105319809513324605383715e-1, 0.2058080842778454787900092413529198e-1,
+    0.7385551028673985266273097291406834e-2, 0.2890510330741523285752988298486755e-2,
+    0.1192753911703260977113935692828109e-2, 0.5096695247430424223356548135815582e-3,
+    0.2231547584535793797614188036013401e-3, 0.994575127818085337145958900319017e-4,
+    0.4492623673813314170020750240635786e-4, 0.2050721277567069155316650397830591e-4,
+    0.9439488275268395903987425104415055e-5, 0.4374866789907487804181793223952411e-5,
+    0.2039215753801366236781900709670839e-5, 0.9551412130407419832857179772951265e-6,
+    0.4492469198764566043294290331193655e-6, 0.2120718480555466586923135901077628e-6,
+    0.1004322482396809960872083050053344e-6, 0.476981016936398056576019341724673e-7,
+    0.2271109460894316491031998116062124e-7, 0.1083865921489695409107491757968159e-7,
+    0.5183475041970046655121248647057669e-8, 0.2483674543802478317185008663991718e-8,
+    0.119214014058609120744254820277464e-8, 0.5731367241678862013330194857961011e-9,
+    0.2759522885124233145178149692816341e-9, 0.1330476437424448948149715720858008e-9,
+    0.6422964563838100022082448087644648e-10, 0.3104424774732227276239215783404066e-10,
+    0.1502138408075414217093301048780668e-10, 0.7275974480239079662504549924814047e-11,
+    0.3527742476575915083615072228655483e-11, 0.1711991790559617908601084114443031e-11,
+    0.8315385841420284819798357793954418e-12, 0.4042200525289440065536008957032895e-12,
+    0.1966475631096616490411045679010286e-12, 0.9573630387838555763782200936508615e-13,
+    0.4664076026428374224576492565974577e-13, 0.2273736960065972320633279596737272e-13,
+    0.1109139947083452201658320007192334e-13
+  ];
+
+  /**
+   * @private
+   * @brief log(Gamma(1 + a)), accurate also for small |a| (R's lgamma1p).
+   */
+  function lgamma1p(a) {
+    if (Math.abs(a) >= 0.5) return lgamma(a + 1);
+    var lgam = 0.2273736845824652515226821577978691e-12 * logcf(-a / 2, 42, 1, 1e-14);
+    for (var i = 39; i >= 0; i--) lgam = LGAMMA1P_COEFFS[i] - a * lgam;
+    return (a * lgam - 0.5772156649015328606065120900824024) * a - log1pmx(a);
+  }
+
+  /**
+   * @private
+   * @brief log(1 - exp(x)) for x <= 0 without cancellation (R_Log1_Exp).
+   */
+  function log1mexp(x) {
+    return x > -Math.LN2 ? Math.log(-expm1(x)) : log1p(-Math.exp(x));
+  }
+
+  /**
+   * @private
+   * @brief Poisson probability lambda^x exp(-lambda) / Gamma(x + 1) for real x >= 0 (R's dpois_raw).
+   * @param {number} x Count (need not be an integer).
+   * @param {number} lambda Mean.
+   * @param {boolean} logp true returns the logarithm.
+   * @returns {number} Probability or its logarithm.
+   */
+  function dpoisRaw(x, lambda, logp) {
+    if (lambda === 0) return x === 0 ? (logp ? 0 : 1) : logp ? -Infinity : 0;
+    if (!isFinite(lambda) || x < 0) return logp ? -Infinity : 0;
+    if (x <= lambda * DBL_MIN) return logp ? -lambda : Math.exp(-lambda);
+    if (lambda < x * DBL_MIN) {
+      if (!isFinite(x)) return logp ? -Infinity : 0;
+      var v = -lambda + x * Math.log(lambda) - lgamma(x + 1);
+      return logp ? v : Math.exp(v);
+    }
+    var y = ebd0(x, lambda),
+      yh = y[0],
+      yl = y[1] + stirlerr(x);
+    var lrg = x >= X_LRG;
+    var r = lrg ? M_SQRT_2PI * Math.sqrt(x) : 2 * Math.PI * x;
+    return logp
+      ? -yl - yh - (lrg ? Math.log(r) : 0.5 * Math.log(r))
+      : (Math.exp(-yl) * Math.exp(-yh)) / (lrg ? r : Math.sqrt(r));
+  }
+
+  /**
+   * @private
+   * @brief dpois(x_plus_1 - 1, lambda) for real arguments (R's dpois_wrap in pgamma.c).
+   */
+  function dpoisWrap(xPlus1, lambda, logp) {
+    if (!isFinite(lambda)) return logp ? -Infinity : 0;
+    if (xPlus1 > 1) return dpoisRaw(xPlus1 - 1, lambda, logp);
+    if (lambda > Math.abs(xPlus1 - 1) * PG_M_CUTOFF) {
+      var v = -lambda - lgamma(xPlus1);
+      return logp ? v : Math.exp(v);
+    }
+    var d = dpoisRaw(xPlus1, lambda, logp);
+    return logp ? d + Math.log(xPlus1 / lambda) : d * (xPlus1 / lambda);
+  }
+
+  /**
+   * @private
+   * @brief Incomplete gamma function for x < 1 (Abramowitz and Stegun 6.5.29; R's pgamma_smallx).
+   */
+  function pgammaSmallx(x, alph, lower, logp) {
+    var sum = 0,
+      c = alph,
+      n = 0,
+      term;
+    do {
+      n++;
+      c *= -x / n;
+      term = c / (alph + n);
+      sum += term;
+    } while (Math.abs(term) > DBL_EPS * Math.abs(sum));
+    if (lower) {
+      var f1 = logp ? log1p(sum) : 1 + sum;
+      var f2;
+      if (alph > 1) {
+        f2 = dpoisRaw(alph, x, logp);
+        f2 = logp ? f2 + x : f2 * Math.exp(x);
+      } else if (logp) {
+        f2 = alph * Math.log(x) - lgamma1p(alph);
+      } else {
+        f2 = Math.pow(x, alph) / Math.exp(lgamma1p(alph));
+      }
+      return logp ? f1 + f2 : f1 * f2;
+    }
+    var lf2 = alph * Math.log(x) - lgamma1p(alph);
+    if (logp) return log1mexp(log1p(sum) + lf2);
+    var f2m1 = expm1(lf2);
+    return -(sum + f2m1 + sum * f2m1);
+  }
+
+  /** @private R's pd_upper_series: sum_{n >= 0} x^(n+1) / (y (y+1) ... (y+n)). */
+  function pdUpperSeries(x, y, logp) {
+    var term = x / y,
+      sum = term;
+    do {
+      y++;
+      term *= x / y;
+      sum += term;
+    } while (term > sum * DBL_EPS);
+    return logp ? Math.log(sum) : sum;
+  }
+
+  /** @private R's pd_lower_cf: continued fraction for the scaled upper tail. */
+  function pdLowerCf(y, d) {
+    var f = 0,
+      of,
+      f0,
+      i,
+      c2,
+      c3,
+      c4,
+      a1,
+      b1,
+      a2,
+      b2;
+    if (y === 0) return 0;
+    f0 = y / d;
+    if (Math.abs(y - 1) < Math.abs(d) * DBL_EPS) return f0;
+    if (f0 > 1) f0 = 1;
+    c2 = y;
+    c4 = d;
+    a1 = 0;
+    b1 = 1;
+    a2 = y;
+    b2 = d;
+    while (b2 > PG_SCALEFACTOR) {
+      a1 /= PG_SCALEFACTOR;
+      b1 /= PG_SCALEFACTOR;
+      a2 /= PG_SCALEFACTOR;
+      b2 /= PG_SCALEFACTOR;
+    }
+    i = 0;
+    of = -1;
+    while (i < 200000) {
+      i++;
+      c2--;
+      c3 = i * c2;
+      c4 += 2;
+      a1 = c4 * a2 + c3 * a1;
+      b1 = c4 * b2 + c3 * b1;
+      i++;
+      c2--;
+      c3 = i * c2;
+      c4 += 2;
+      a2 = c4 * a1 + c3 * a2;
+      b2 = c4 * b1 + c3 * b2;
+      if (b2 > PG_SCALEFACTOR) {
+        a1 /= PG_SCALEFACTOR;
+        b1 /= PG_SCALEFACTOR;
+        a2 /= PG_SCALEFACTOR;
+        b2 /= PG_SCALEFACTOR;
+      }
+      if (b2 !== 0) {
+        f = a2 / b2;
+        if (Math.abs(f - of) <= DBL_EPS * Math.max(f0, Math.abs(f))) return f;
+        of = f;
+      }
+    }
+    return f;
+  }
+
+  /** @private R's pd_lower_series: sum_{n >= 0} y (y-1) ... (y-n) / lambda^(n+1). */
+  function pdLowerSeries(lambda, y) {
+    var term = 1,
+      sum = 0;
+    while (y >= 1 && term > sum * DBL_EPS) {
+      term *= y / lambda;
+      sum += term;
+      y--;
+    }
+    if (y !== Math.floor(y)) sum += term * pdLowerCf(y, lambda + 1 - y);
+    return sum;
+  }
+
+  /**
+   * @private
+   * @brief log P(Z <= x) (or log P(Z > x)) of the standard normal distribution (log_p branch of R's pnorm_both).
+   * @param {number} x Quantile.
+   * @param {boolean} [lowerTail=true] false gives the upper tail.
+   * @returns {number} Log probability.
+   */
+  function pnormLog(x, lowerTail) {
+    var lower = lowerTail !== false;
+    var xnum, xden, xsq, del, temp, cum, ccum, i;
+    if (isNaN(x)) return NaN;
+    var y = Math.abs(x);
+    if (y <= 0.67448975) {
+      if (y > DBL_EPS * 0.5) {
+        xsq = x * x;
+        xnum = PNORM_A[4] * xsq;
+        xden = xsq;
+        for (i = 0; i < 3; i++) {
+          xnum = (xnum + PNORM_A[i]) * xsq;
+          xden = (xden + PNORM_B[i]) * xsq;
+        }
+      } else {
+        xnum = xden = 0.0;
+      }
+      temp = (x * (xnum + PNORM_A[3])) / (xden + PNORM_B[3]);
+      return Math.log(lower ? 0.5 + temp : 0.5 - temp);
+    }
+    if (y <= M_SQRT_32) {
+      xnum = PNORM_C[8] * y;
+      xden = y;
+      for (i = 0; i < 7; i++) {
+        xnum = (xnum + PNORM_C[i]) * y;
+        xden = (xden + PNORM_D[i]) * y;
+      }
+      temp = (xnum + PNORM_C[7]) / (xden + PNORM_D[7]);
+    } else if (y < 1e170) {
+      xsq = 1.0 / (x * x);
+      xnum = PNORM_P[5] * xsq;
+      xden = xsq;
+      for (i = 0; i < 4; i++) {
+        xnum = (xnum + PNORM_P[i]) * xsq;
+        xden = (xden + PNORM_Q[i]) * xsq;
+      }
+      temp = (xsq * (xnum + PNORM_P[4])) / (xden + PNORM_Q[4]);
+      temp = (M_1_SQRT_2PI - temp) / y;
+    } else {
+      return x > 0 === lower ? 0 : -Infinity;
+    }
+    xsq = Math.floor(y * 16) / 16;
+    del = (y - xsq) * (y + xsq);
+    cum = -xsq * xsq * 0.5 - del * 0.5 + Math.log(temp); // log P(Z <= -|x|)
+    ccum = log1p(-Math.exp(-xsq * xsq * 0.5) * Math.exp(-del * 0.5) * temp);
+    if (x > 0) {
+      temp = cum;
+      cum = ccum;
+      ccum = temp;
+    }
+    return lower ? cum : ccum;
+  }
+
+  /** @private R's dpnorm: dnorm(x) / pnorm(x, lower_tail) with lp = log pnorm(x, lower_tail). */
+  function dpnorm(x, lower, lp) {
+    if (x < 0) {
+      x = -x;
+      lower = !lower;
+    }
+    if (x > 10 && !lower) {
+      var term = 1 / x,
+        sum = term,
+        x2 = x * x,
+        i = 1;
+      do {
+        term *= -i / x2;
+        sum += term;
+        i += 2;
+      } while (Math.abs(term) > DBL_EPS * sum);
+      return 1 / sum;
+    }
+    return dnorm(x) / Math.exp(lp);
+  }
+
+  var PPOIS_A = [
+    -1e99,
+    2 / 3,
+    -4 / 135,
+    8 / 2835,
+    16 / 8505,
+    -8992 / 12629925,
+    -334144 / 492567075,
+    698752 / 1477701225
+  ];
+  var PPOIS_B = [
+    -1e99,
+    1 / 12,
+    1 / 288,
+    -139 / 51840,
+    -571 / 2488320,
+    163879 / 209018880,
+    5246819 / 75246796800,
+    -534703531 / 902961561600
+  ];
+
+  /** @private R's ppois_asymp: asymptotic expansion of the Poisson distribution function. */
+  function ppoisAsymp(x, lambda, lower, logp) {
+    var i;
+    var dfm = lambda - x;
+    var pt_ = -log1pmx(dfm / x);
+    var s2pt = Math.sqrt(2 * x * pt_);
+    if (dfm < 0) s2pt = -s2pt;
+    var res12 = 0,
+      res1_term = Math.sqrt(x),
+      res1_ig = res1_term,
+      res2_term = s2pt,
+      res2_ig = s2pt;
+    for (i = 1; i < 8; i++) {
+      res12 += res1_ig * PPOIS_A[i];
+      res12 += res2_ig * PPOIS_B[i];
+      res1_term *= pt_ / i;
+      res2_term *= (2 * pt_) / (2 * i + 1);
+      res1_ig = res1_ig / x + res1_term;
+      res2_ig = res2_ig / x + res2_term;
+    }
+    var elfb = x,
+      elfb_term = 1;
+    for (i = 1; i < 8; i++) {
+      elfb += elfb_term * PPOIS_B[i];
+      elfb_term /= x;
+    }
+    if (!lower) elfb = -elfb;
+    var f = res12 / elfb;
+    if (logp) {
+      var np = pnormLog(s2pt, !lower);
+      return np + log1p(f * dpnorm(s2pt, !lower, np));
+    }
+    return pnorm(s2pt, !lower) + f * dnorm(s2pt);
+  }
+
+  /**
+   * @private
+   * @brief Regularized incomplete gamma function P(alph, x) or Q(alph, x) (R's pgamma_raw, Morten Welinder).
+   * @param {number} x Argument (scale 1).
+   * @param {number} alph Shape (alph > 0).
+   * @param {boolean} lower true for P (lower tail), false for Q.
+   * @param {boolean} logp true returns the logarithm.
+   * @returns {number} Probability or its logarithm.
+   */
+  function pgammaRaw(x, alph, lower, logp) {
+    var res, sum, d;
+    if (x <= 0) return lower ? (logp ? -Infinity : 0) : logp ? 0 : 1;
+    if (x === Infinity) return lower ? (logp ? 0 : 1) : logp ? -Infinity : 0;
+    if (x < 1) {
+      res = pgammaSmallx(x, alph, lower, logp);
+    } else if (x <= alph - 1 && x < 0.8 * (alph + 50)) {
+      // large alph compared to x
+      sum = pdUpperSeries(x, alph, logp);
+      d = dpoisWrap(alph, x, logp);
+      if (!lower) res = logp ? log1mexp(d + sum) : 1 - d * sum;
+      else res = logp ? sum + d : sum * d;
+    } else if (alph - 1 < x && alph < 0.8 * (x + 50)) {
+      // large x compared to alph
+      d = dpoisWrap(alph, x, logp);
+      if (alph < 1) {
+        if (x * DBL_EPS > 1 - alph) {
+          sum = logp ? 0 : 1;
+        } else {
+          var f = (pdLowerCf(alph, x - (alph - 1)) * x) / alph;
+          sum = logp ? Math.log(f) : f;
+        }
+      } else {
+        sum = pdLowerSeries(x, alph - 1);
+        sum = logp ? log1p(sum) : 1 + sum;
+      }
+      if (!lower) res = logp ? sum + d : sum * d;
+      else res = logp ? log1mexp(d + sum) : 1 - d * sum;
+    } else {
+      // x >= 1 and x fairly near alph
+      res = ppoisAsymp(alph - 1, x, !lower, logp);
+    }
+    // results close to DBL_MIN lose accuracy to underflow: redo in log scale
+    if (!logp && res < DBL_MIN / DBL_EPS) return Math.exp(pgammaRaw(x, alph, lower, true));
+    return res;
+  }
+
+  /**
+   * @private
+   * @brief Gamma density with shape and scale, optionally on the log scale (R's dgamma).
+   */
+  function dgammaScale(x, shape, scale, logp) {
+    if (isNaN(x) || isNaN(shape) || isNaN(scale)) return NaN;
+    if (shape < 0 || scale <= 0) return NaN;
+    if (x < 0) return logp ? -Infinity : 0;
+    if (shape === 0) return x === 0 ? Infinity : logp ? -Infinity : 0;
+    if (x === 0) {
+      if (shape < 1) return Infinity;
+      if (shape > 1) return logp ? -Infinity : 0;
+      return logp ? -Math.log(scale) : 1 / scale;
+    }
+    var pr;
+    if (shape < 1) {
+      pr = dpoisRaw(shape, x / scale, logp);
+      return logp ? pr + (isFinite(shape / x) ? Math.log(shape / x) : Math.log(shape) - Math.log(x)) : (pr * shape) / x;
+    }
+    pr = dpoisRaw(shape - 1, x / scale, logp);
+    return logp ? pr - Math.log(scale) : pr / scale;
+  }
+
+  /**
+   * @private
+   * @brief Gamma distribution function with shape and scale, optionally on the log scale (R's pgamma).
+   */
+  function pgammaScale(x, alph, scale, lower, logp) {
+    if (isNaN(x) || isNaN(alph) || isNaN(scale)) return NaN;
+    if (alph < 0 || scale <= 0) return NaN;
+    x /= scale;
+    if (isNaN(x)) return x;
+    if (alph === 0) return x <= 0 === lower ? (logp ? -Infinity : 0) : logp ? 0 : 1;
+    return pgammaRaw(x, alph, lower, logp);
+  }
+
+  /**
+   * @private
+   * @brief Starting value for qgamma (R's qchisq_appr, AS 91), for p on the probability scale.
+   */
+  function qchisqAppr(p, nu, g, lower, tol) {
+    var alpha, a, c, ch, p1, p2, q, t, x;
+    if (isNaN(p) || isNaN(nu)) return NaN;
+    if (p < 0 || p > 1 || nu <= 0) return NaN;
+    alpha = 0.5 * nu;
+    c = alpha - 1;
+    p1 = lower ? Math.log(p) : log1p(-p);
+    if (nu < -1.24 * p1) {
+      // small chi-squared
+      var lgam1pa = alpha < 0.5 ? lgamma1p(alpha) : Math.log(alpha) + g;
+      ch = Math.exp((lgam1pa + p1) / alpha + Math.LN2);
+    } else if (nu > 0.32) {
+      // Wilson and Hilferty
+      x = qnorm(p, lower);
+      p1 = 2 / (9 * nu);
+      ch = nu * Math.pow(x * Math.sqrt(p1) + 1 - p1, 3);
+      if (ch > 2.2 * nu + 6) ch = -2 * ((lower ? log1p(-p) : Math.log(p)) - c * Math.log(0.5 * ch) + g);
+    } else {
+      // small nu
+      ch = 0.4;
+      a = (lower ? log1p(-p) : Math.log(p)) + g + c * Math.LN2;
+      do {
+        q = ch;
+        p1 = 1 / (1 + ch * (4.67 + ch));
+        p2 = ch * (6.73 + ch * (6.66 + ch));
+        t = -0.5 + (4.67 + 2 * ch) * p1 - (6.73 + ch * (13.32 + 3 * ch)) / p2;
+        ch -= (1 - Math.exp(a + 0.5 * ch) * p2 * p1) / t;
+      } while (Math.abs(q - ch) > tol * Math.abs(ch));
+    }
+    return ch;
+  }
+
+  /**
+   * @private
+   * @brief Gamma quantile with shape and scale (R's qgamma: AS 91 with a seven-term Taylor series, then Newton
+   * steps on the log scale).
+   */
+  function qgammaScale(p, alpha, scale, lowerTail) {
+    var lower = lowerTail !== false;
+    var EPS1 = 1e-2,
+      EPS2 = 5e-7,
+      EPS_N = 1e-15,
+      MAXIT = 1000,
+      pMIN = 1e-100,
+      pMAX = 1 - 1e-14;
+    var i420 = 1 / 420,
+      i2520 = 1 / 2520,
+      i5040 = 1 / 5040;
+    var p_, a, b, c, g, ch, ch0, p1, p2, q, s1, s2, s3, s4, s5, s6, t, x, i;
+    var maxItNewton = 1;
+    if (isNaN(p) || isNaN(alpha) || isNaN(scale)) return NaN;
+    if (p < 0 || p > 1) return NaN;
+    if (p === 0) return lower ? 0 : Infinity;
+    if (p === 1) return lower ? Infinity : 0;
+    if (alpha < 0 || scale <= 0) return NaN;
+    if (alpha === 0) return 0;
+    if (alpha < 1e-10) maxItNewton = 7;
+    p_ = lower ? p : 0.5 - p + 0.5;
+    g = lgamma(alpha);
+    // Phase I: starting approximation
+    ch = qchisqAppr(p, 2 * alpha, g, lower, EPS1);
+    var phase2 = true;
+    if (!isFinite(ch)) {
+      maxItNewton = 0;
+      phase2 = false;
+    } else if (ch < EPS2) {
+      maxItNewton = 20;
+      phase2 = false;
+    } else if (p_ > pMAX || p_ < pMIN) {
+      maxItNewton = 20;
+      phase2 = false;
+    }
+    if (phase2) {
+      // Phase II: seven-term Taylor series
+      c = alpha - 1;
+      s6 = (120 + c * (346 + 127 * c)) * i5040;
+      ch0 = ch;
+      for (i = 1; i <= MAXIT; i++) {
+        q = ch;
+        p1 = 0.5 * ch;
+        p2 = p_ - pgammaRaw(p1, alpha, true, false);
+        if (!isFinite(p2) || ch <= 0) {
+          ch = ch0;
+          maxItNewton = 27;
+          break;
+        }
+        t = p2 * Math.exp(alpha * Math.LN2 + g + p1 - c * Math.log(ch));
+        b = t / ch;
+        a = 0.5 * t - b * c;
+        s1 = (210 + a * (140 + a * (105 + a * (84 + a * (70 + 60 * a))))) * i420;
+        s2 = (420 + a * (735 + a * (966 + a * (1141 + 1278 * a)))) * i2520;
+        s3 = (210 + a * (462 + a * (707 + 932 * a))) * i2520;
+        s4 = (252 + a * (672 + 1182 * a) + c * (294 + a * (889 + 1740 * a))) * i5040;
+        s5 = (84 + 2264 * a + c * (1175 + 606 * a)) * i2520;
+        ch += t * (1 + 0.5 * t * s1 - b * c * (s1 - b * (s2 - b * (s3 - b * (s4 - b * (s5 - b * s6))))));
+        if (Math.abs(q - ch) < EPS2 * ch) break;
+        if (Math.abs(q - ch) > 0.1 * ch) {
+          ch = ch < q ? 0.9 * q : 1.1 * q;
+        }
+      }
+    }
+    // Final Newton step(s) on the log scale
+    x = 0.5 * scale * ch;
+    if (maxItNewton) {
+      var lp = Math.log(p);
+      if (x === 0) {
+        x = DBL_MIN;
+        p_ = pgammaScale(x, alpha, scale, lower, true);
+        if ((lower && p_ > lp * (1 + 1e-7)) || (!lower && p_ < lp * (1 - 1e-7))) return 0;
+      } else {
+        p_ = pgammaScale(x, alpha, scale, lower, true);
+      }
+      if (p_ === -Infinity) return 0;
+      for (i = 1; i <= maxItNewton; i++) {
+        p1 = p_ - lp;
+        if (Math.abs(p1) < Math.abs(EPS_N * lp)) break;
+        g = dgammaScale(x, alpha, scale, true);
+        if (g === -Infinity) break;
+        t = p1 * Math.exp(p_ - g);
+        t = lower ? x - t : x + t;
+        p_ = pgammaScale(t, alpha, scale, lower, true);
+        if (Math.abs(p_ - lp) > Math.abs(p1) || (i > 1 && Math.abs(p_ - lp) === Math.abs(p1))) break;
+        x = t;
+      }
+    }
+    return x;
+  }
 
   /**
    * @brief Density of the gamma distribution.
+   * @details As in R's dgamma() (Loader's saddle point form via dpois_raw, ebd0 and stirlerr). Exported as
+   * jsn.dgamma(x, shape, rate = 1).
    * @param {number} x Quantile.
-   * @param {number} shape Shape parameter.
+   * @param {number} shape Shape parameter (shape >= 0; shape = 0 is a point mass at 0).
    * @param {number} [rate=1] Rate parameter (scale = 1 / rate).
-   * @returns {number} Density.
+   * @returns {number} Density; NaN for NaN arguments, shape < 0 or rate < 0.
    */
   function dgamma(x, shape, rate) {
-    if (rate === undefined) rate = 1;
-    if (x < 0) return 0;
-    if (x === 0) return shape < 1 ? Infinity : shape === 1 ? rate : 0;
-    return Math.exp((shape - 1) * Math.log(x) - x * rate + shape * Math.log(rate) - lgamma(shape));
+    return dgammaScale(x, shape, 1 / (rate === undefined ? 1 : rate), false);
   }
 
   /**
    * @brief Distribution function of the gamma distribution.
+   * @details As in R's pgamma() (algorithm of Morten Welinder). Exported as jsn.pgamma(q, shape, rate = 1,
+   * lowerTail = true).
    * @param {number} q Quantile.
    * @param {number} shape Shape parameter.
    * @param {number} [rate=1] Rate parameter.
@@ -1222,85 +2053,341 @@ var jsn = jsn || {};
    * @returns {number} P(X <= q), or P(X > q) if lowerTail is false.
    */
   function pgamma(q, shape, rate, lowerTail) {
-    if (rate === undefined) rate = 1;
-    var r = gammaPQ(shape, q * rate);
-    return lowerTail === false ? r.q : r.p;
+    return pgammaScale(q, shape, 1 / (rate === undefined ? 1 : rate), lowerTail !== false, false);
   }
 
   /**
    * @brief Quantile of the gamma distribution.
-   * @param {number} p Lower tail probability.
+   * @details As in R's qgamma(). Exported as jsn.qgamma(p, shape, rate = 1, lowerTail = true).
+   * @param {number} p Probability.
    * @param {number} shape Shape parameter.
    * @param {number} [rate=1] Rate parameter.
-   * @returns {number} Quantile.
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
+   * @returns {number} Quantile; 0 / Infinity for p = 0 / 1 (reversed if lowerTail is false), NaN for p outside
+   * [0, 1].
    */
-  function qgamma(p, shape, rate) {
-    if (rate === undefined) rate = 1;
-    if (p === 0) return 0;
-    if (p === 1) return Infinity;
-    // Starting value: Wilson-Hilferty approximation
-    var z = qnorm(p),
-      c = 1 / (9 * shape);
-    var x0 = shape * Math.pow(Math.max(1 - c + z * Math.sqrt(c), 1e-3), 3);
-    var x = invertCdf(
-      function (t) {
-        return t <= 0 ? 0 : gammaPQ(shape, t).p;
-      },
-      p,
-      0,
-      Math.max(2 * x0, 1),
-      x0
-    );
-    return x / rate;
+  function qgamma(p, shape, rate, lowerTail) {
+    return qgammaScale(p, shape, 1 / (rate === undefined ? 1 : rate), lowerTail);
   }
 
   /**
-   * @brief Density of the (non-central) chi-squared distribution.
+   * @private
+   * @brief Density of the noncentral chi-squared distribution (R's dnchisq).
+   * @details Poisson mixture summed outwards from its largest term. As in R, the lower part of the sum stops at an
+   * absolute error of about 5e-15, so densities below about 1e-12 have only a few correct digits.
+   */
+  function dnchisq(x, df, ncp) {
+    var eps = 5e-15;
+    var i, ncp2, q, mid, dfmid, imax, sum, term;
+    if (isNaN(x) || isNaN(df) || isNaN(ncp)) return NaN;
+    if (!isFinite(df) || !isFinite(ncp) || ncp < 0 || df < 0) return NaN;
+    if (x < 0) return 0;
+    if (x === 0 && df < 2) return Infinity;
+    if (ncp === 0) return df > 0 ? dgammaScale(x, df / 2, 2, false) : 0;
+    if (x === Infinity) return 0;
+    ncp2 = 0.5 * ncp;
+    imax = Math.ceil((-(2 + df) + Math.sqrt((2 - df) * (2 - df) + 4 * ncp * x)) / 4);
+    if (imax < 0) imax = 0;
+    if (isFinite(imax)) {
+      dfmid = df + 2 * imax;
+      mid = dpoisRaw(imax, ncp2, false) * dgammaScale(x, dfmid / 2, 2, false);
+    } else {
+      mid = 0;
+    }
+    if (mid === 0) {
+      if (ncp > 1000) {
+        var nl = df + ncp,
+          ic = nl / (nl + ncp);
+        return dgammaScale(x * ic, (nl * ic) / 2, 2, false);
+      }
+      return 0;
+    }
+    sum = mid;
+    // upper tail
+    term = mid;
+    df = dfmid;
+    i = imax;
+    var x2 = x * ncp2;
+    do {
+      i++;
+      q = x2 / i / df;
+      df += 2;
+      term *= q;
+      sum += term;
+    } while (q >= 1 || term * q > (1 - q) * eps || term > 1e-10 * sum);
+    // lower tail
+    term = mid;
+    df = dfmid;
+    i = imax;
+    while (i !== 0) {
+      df -= 2;
+      q = (i * df) / x2;
+      i--;
+      term *= q;
+      sum += term;
+      if (q < 1 && term * q <= (1 - q) * eps) break;
+    }
+    return sum;
+  }
+
+  var DBL_MIN_EXP_LN = Math.LN2 * -1021; // M_LN2 * DBL_MIN_EXP in C (DBL_MIN_EXP = -1021)
+
+  /**
+   * @private
+   * @brief log(exp(lx) + exp(ly)) (R's logspace_add).
+   */
+  function logspaceAdd(lx, ly) {
+    return Math.max(lx, ly) + log1p(Math.exp(-Math.abs(lx - ly)));
+  }
+
+  /**
+   * @private
+   * @brief Noncentral chi-squared distribution function (R's pnchisq_raw, non-log scale).
+   * @details For ncp < 80, a Poisson mixture of central chi-squared distribution functions (up to 110 terms,
+   * renormalised; in log scale when every term would underflow). For ncp >= 80, Algorithm AS 275 (Ding 1992), which
+   * computes the lower tail; the upper tail is then 1 - lower tail.
    * @param {number} x Quantile.
-   * @param {number} df Degrees of freedom.
-   * @param {number} [ncp=0] Non-centrality parameter.
+   * @param {number} f Degrees of freedom (>= 0).
+   * @param {number} theta Non-centrality parameter (>= 0).
+   * @param {number} errmax Absolute error bound for AS 275.
+   * @param {number} reltol Relative error bound for AS 275.
+   * @param {number} itrmax Maximum number of AS 275 terms.
+   * @param {boolean} lower true for the lower tail.
+   * @returns {number} Probability.
+   * @see Ding CG (1992). Algorithm AS 275: Computing the non-central chi-squared distribution function. Applied
+   * Statistics 41, 478-482.
+   */
+  function pnchisqRaw(x, f, theta, errmax, reltol, itrmax, lower) {
+    var i, lambda, sum, sum2, pr;
+    if (x <= 0) {
+      if (x === 0 && f === 0) return lower ? Math.exp(-0.5 * theta) : -expm1(-0.5 * theta);
+      return lower ? 0 : 1;
+    }
+    if (!isFinite(x)) return lower ? 1 : 0;
+
+    if (theta < 80) {
+      lambda = 0.5 * theta;
+      if (lower && f > 0 && Math.log(x) < Math.LN2 + (2 / f) * (lgamma(f / 2 + 1) + DBL_MIN_EXP_LN)) {
+        // all pchisq(x, f + 2 i), i = 0, ..., 109, would underflow to 0: work in log scale
+        var logLam = Math.log(lambda);
+        sum = sum2 = -Infinity;
+        pr = -lambda;
+        for (i = 0; i < 110; pr += logLam - Math.log(++i)) {
+          sum2 = logspaceAdd(sum2, pr);
+          sum = logspaceAdd(sum, pr + pgammaScale(x, f / 2 + i, 2, lower, true));
+          if (sum2 >= -1e-15) break;
+        }
+        return Math.exp(sum - sum2);
+      }
+      sum = 0;
+      sum2 = 0;
+      pr = Math.exp(-lambda);
+      for (i = 0; i < 110; pr *= lambda / ++i) {
+        sum2 += pr;
+        sum += pr * pgammaScale(x, f / 2 + i, 2, lower, false);
+        if (sum2 >= 1 - 1e-15) break;
+      }
+      return sum / sum2;
+    }
+
+    // theta >= 80: AS 275 (lower tail)
+    var lam = 0.5 * theta,
+      lamSml = -lam < DBL_MIN_EXP_LN,
+      u,
+      lu = -1,
+      lLam = -1,
+      lX = -1,
+      v,
+      t,
+      lt,
+      term,
+      ans,
+      bound,
+      n,
+      f2n,
+      fx2n;
+    if (lamSml) {
+      u = 0;
+      lu = -lam;
+      lLam = Math.log(lam);
+    } else {
+      u = Math.exp(-lam);
+    }
+    v = u;
+    var x2 = 0.5 * x,
+      f2 = 0.5 * f;
+    fx2n = f - x;
+    t = x2 - f2;
+    if (f2 * DBL_EPS > 0.125 && Math.abs(t) < Math.sqrt(DBL_EPS) * f2) {
+      // evade cancellation error
+      lt = (1 - t) * (2 - t / (f2 + 1)) - M_LN_SQRT_2PI - 0.5 * Math.log(f2 + 1);
+    } else {
+      lt = f2 * Math.log(x2) - x2 - lgamma(f2 + 1);
+    }
+    var tSml = lt < DBL_MIN_EXP_LN;
+    if (tSml) {
+      if (x > f + theta + 5 * Math.sqrt(2 * (f + 2 * theta))) return lower ? 1 : 0; // x > E[X] + 5 sd(X)
+      lX = Math.log(x);
+      ans = term = 0;
+      t = 0;
+    } else {
+      t = Math.exp(lt);
+      ans = term = v * t;
+    }
+    for (n = 1, f2n = f + 2, fx2n += 2; n <= itrmax; n++, f2n += 2, fx2n += 2) {
+      // f2n = f + 2 n; fx2n = f - x + 2 n > 0 <=> f + 2 n > x
+      if (fx2n > 0) {
+        // convergence only if both the absolute and the relative error are small enough
+        bound = (t * x) / fx2n;
+        if (bound <= errmax && term <= reltol * ans) break;
+      }
+      if (lamSml) {
+        lu += lLam - Math.log(n);
+        if (lu >= DBL_MIN_EXP_LN) {
+          v = u = Math.exp(lu);
+          lamSml = false;
+        }
+      } else {
+        u *= lam / n;
+        v += u;
+      }
+      if (tSml) {
+        lt += lX - Math.log(f2n);
+        if (lt >= DBL_MIN_EXP_LN) {
+          t = Math.exp(lt);
+          tSml = false;
+        }
+      } else {
+        t *= x / f2n;
+      }
+      if (!lamSml && !tSml) {
+        term = v * t;
+        ans += term;
+      }
+    }
+    return lower ? ans : 0.5 - ans + 0.5;
+  }
+
+  /**
+   * @private
+   * @brief Distribution function of the noncentral chi-squared distribution (R's pnchisq()).
+   * @details As in R, the result is accurate in absolute rather than relative terms where the series are stopped
+   * (upper tails below about 1e-10, and for ncp >= 80, where the upper tail is 1 - lower tail).
+   */
+  function pnchisq(x, df, ncp, lower) {
+    if (isNaN(x) || isNaN(df) || isNaN(ncp)) return NaN;
+    if (!isFinite(df) || !isFinite(ncp) || df < 0 || ncp < 0) return NaN;
+    var ans = pnchisqRaw(x, df, ncp, 1e-12, 8 * DBL_EPS, 1000000, lower);
+    if (x <= 0 || x === Infinity) return ans;
+    if (ncp >= 80) {
+      if (lower) ans = Math.min(ans, 1);
+      else if (ans < 0) ans = 0; // the other tail was computed: cancellation is likely
+    }
+    return ans;
+  }
+
+  /**
+   * @private
+   * @brief Quantile of the noncentral chi-squared distribution (R's qnchisq: Pearson's approximation as a start,
+   * then bracketing and bisection to a relative accuracy of 1e-13).
+   */
+  function qnchisq(p, df, ncp, lowerTail) {
+    var lower = lowerTail !== false;
+    var accu = 1e-13,
+      racc = 4 * DBL_EPS,
+      Eps = 1e-11,
+      rEps = 1e-10;
+    var ux, lx, ux0, nx, pp;
+    if (isNaN(p) || isNaN(df) || isNaN(ncp)) return NaN;
+    if (!isFinite(df) || df < 0 || ncp < 0) return NaN;
+    if (p < 0 || p > 1) return NaN;
+    if (p === 0) return lower ? 0 : Infinity;
+    if (p === 1) return lower ? Infinity : 0;
+    pp = p;
+    if (pp > 1 - DBL_EPS) return lower ? Infinity : 0;
+    // Pearson's (1959) approximation
+    var b = (ncp * ncp) / (df + 3 * ncp),
+      c = (df + 3 * ncp) / (df + 2 * ncp),
+      ff = (df + 2 * ncp) / (c * c);
+    ux = b + c * qgammaScale(p, 0.5 * ff, 2, lower);
+    if (!(ux > 0)) ux = 1;
+    ux0 = ux;
+    if (!lower && ncp >= 80) {
+      // as in R, which computes this case through the lower tail
+      p = 0.5 - p + 0.5;
+      lower = true;
+    }
+    // search loops with a lower accuracy (Eps, rEps), then interval halving (accu, racc), as in R
+    var search = function (t) {
+      return pnchisqRaw(t, df, ncp, Eps, rEps, 10000, lower);
+    };
+    var bisect = function (t) {
+      return pnchisqRaw(t, df, ncp, accu, racc, 100000, lower);
+    };
+    pp = Math.min(1 - DBL_EPS, p * (1 + Eps));
+    if (lower) {
+      while (ux < DBL_MAX && search(ux) < pp) ux *= 2;
+      pp = p * (1 - Eps);
+      lx = Math.min(ux0, DBL_MAX);
+      while (lx > DBL_MIN && search(lx) > pp) lx *= 0.5;
+    } else {
+      while (ux < DBL_MAX && search(ux) > pp) ux *= 2;
+      pp = p * (1 - Eps);
+      lx = Math.min(ux0, DBL_MAX);
+      while (lx > DBL_MIN && search(lx) < pp) lx *= 0.5;
+    }
+    do {
+      nx = 0.5 * (lx + ux);
+      if (nx === lx || nx === ux) break;
+      if (lower ? bisect(nx) > p : bisect(nx) < p) ux = nx;
+      else lx = nx;
+    } while ((ux - lx) / nx > accu);
+    return 0.5 * (ux + lx);
+  }
+
+  /**
+   * @brief Density of the (noncentral) chi-squared distribution.
+   * @details Central: R's dchisq() (gamma density with shape df / 2 and scale 2); noncentral: R's dnchisq().
+   * Exported as jsn.dchisq(x, df, ncp).
+   * @param {number} x Quantile.
+   * @param {number} df Degrees of freedom (df >= 0).
+   * @param {number} [ncp] Noncentrality parameter (omitted: central distribution).
    * @returns {number} Density.
    */
   function dchisq(x, df, ncp) {
-    if (!ncp) return dgamma(x, df / 2, 0.5);
-    return poissonMixture(ncp / 2, function (j) {
-      return dgamma(x, df / 2 + j, 0.5);
-    });
+    if (ncp === undefined) return dgammaScale(x, df / 2, 2, false);
+    return dnchisq(x, df, ncp);
   }
 
   /**
-   * @brief Distribution function of the (non-central) chi-squared distribution.
+   * @brief Distribution function of the (noncentral) chi-squared distribution.
+   * @details Central: R's pchisq() (via pgamma); noncentral: R's pnchisq() (Poisson mixture for ncp < 80,
+   * AS 275 otherwise).
+   * Exported as jsn.pchisq(q, df, ncp, lowerTail).
    * @param {number} q Quantile.
    * @param {number} df Degrees of freedom.
-   * @param {number} [ncp=0] Non-centrality parameter.
+   * @param {number} [ncp] Noncentrality parameter (omitted: central distribution).
    * @param {boolean} [lowerTail=true] false gives the upper tail probability.
    * @returns {number} P(X <= q), or P(X > q) if lowerTail is false.
    */
   function pchisq(q, df, ncp, lowerTail) {
-    if (!ncp) return pgamma(q, df / 2, 0.5, lowerTail);
-    return poissonMixture(ncp / 2, function (j) {
-      return pgamma(q, df / 2 + j, 0.5, lowerTail);
-    });
+    if (ncp === undefined) return pgammaScale(q, df / 2, 2, lowerTail !== false, false);
+    return pnchisq(q, df, ncp, lowerTail !== false);
   }
 
   /**
-   * @brief Quantile of the (non-central) chi-squared distribution.
-   * @param {number} p Lower tail probability.
+   * @brief Quantile of the (noncentral) chi-squared distribution.
+   * @details Central: R's qchisq() (via qgamma); noncentral: R's qnchisq(). Exported as
+   * jsn.qchisq(p, df, ncp, lowerTail).
+   * @param {number} p Probability.
    * @param {number} df Degrees of freedom.
-   * @param {number} [ncp=0] Non-centrality parameter.
+   * @param {number} [ncp] Noncentrality parameter (omitted: central distribution).
+   * @param {boolean} [lowerTail=true] false: p is an upper tail probability.
    * @returns {number} Quantile.
    */
-  function qchisq(p, df, ncp) {
-    if (!ncp) return 2 * qgamma(p, df / 2, 1);
-    return invertCdf(
-      function (t) {
-        return t <= 0 ? 0 : pchisq(t, df, ncp);
-      },
-      p,
-      0,
-      df + ncp + 10 * Math.sqrt(2 * (df + 2 * ncp)),
-      df + ncp
-    );
+  function qchisq(p, df, ncp, lowerTail) {
+    if (ncp === undefined) return qgammaScale(p, 0.5 * df, 2, lowerTail);
+    return qnchisq(p, df, ncp, lowerTail);
   }
 
   /**
