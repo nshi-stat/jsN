@@ -33,8 +33,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to about 4e-8 over 36,000 checked inputs; at most 4.7e-9 in `tests/reference.json`). Rounded-up sample sizes
   changed only for extreme inputs where the sample size was in the millions or more (e.g. 18,711,270 to 18,711,269
   in `pairBin`). `tests/reference.json` was regenerated (#2).
+- `dgamma`, `pgamma` and `qgamma`: R's algorithms (`dgamma.c` and `dpois.c` [Loader], `pgamma.c` [Welinder],
+  `qgamma.c` [AS 91]). Before, `qgamma` returned 0 for small shapes and probabilities (e.g. shape = 0.1, p = 0.001:
+  0 instead of 1.2e-30); in the usual range the old functions agreed with R to about 2e-13 (#4).
+- `dchisq`, `pchisq` and `qchisq` (central): computed through the new gamma functions, as in R (#4).
+- `pchisq` (noncentral): R's `pnchisq()` (Poisson mixture of up to 110 terms for ncp < 80, AS 275 by Ding 1992
+  otherwise). The old mixture, summed outwards from the mode, stopped too early far below the mean (e.g.
+  `pchisq(0.01, 30, 100)` was 2.4e-75 instead of 4.6e-69) (#4).
+- `dchisq` (noncentral): R's `dnchisq()`; the old mixture had the same problem (e.g. `dchisq(0.01, 30, 100)` was
+  4.3e-72 instead of 6.8e-66) (#4).
+- `qchisq` (noncentral): R's `qnchisq()` (bisection on `pchisq`). Before, small quantiles were wrong (e.g. df = 0.1,
+  ncp = 5, p = 0.01: 6.5e-15 instead of 6.1e-19) (#4).
+- Gamma and chi-squared functions: NaN for invalid arguments (NaN, shape, df or ncp < 0, rate < 0, p outside
+  [0, 1]); shape = 0 or df = 0 is a point mass at 0; `qgamma(0)` = 0 and `qgamma(1)` = Inf, as in R. As in R, an
+  explicit `ncp` (even 0) uses the noncentral algorithms (#4).
+- As in R, noncentral chi-squared densities and upper tail probabilities below about 1e-10 are accurate in absolute
+  rather than relative terms (#4).
+- The web apps (`jsn.js`) do not use the gamma or chi-squared functions, so their results do not change (#4).
 - `THIRD_PARTY_NOTICES.md` and the header of `statlib.js`: list the parts now ported from R's nmath library
-  (normal and t distributions, `lbeta`) (#2, #3).
+  (normal, t, gamma and chi-squared distributions, `lbeta`) (#2, #3, #4).
 
 ### Added
 - `tests/special-functions.test.js` and `tests/reference/special_functions.R`: special functions compared with
@@ -48,6 +65,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (default `true`), as `lower.tail` in R (#2).
 - `tests/normal-distribution.test.js` and `tests/reference/normal_distribution.R`: normal density, distribution and
   quantile functions compared with R (#2).
+- `jsn.qgamma(p, shape, rate, lowerTail)` and `jsn.qchisq(p, df, ncp, lowerTail)`: optional `lowerTail` argument
+  (default `true`), as `lower.tail` in R (#4).
+- `tests/gamma-chisq-distribution.test.js` and `tests/reference/gamma_chisq_distribution.R`: gamma, chi-squared and
+  noncentral chi-squared density, distribution and quantile functions compared with R (#4).
 
 ## [v20261116] - 2026-11-16
 
