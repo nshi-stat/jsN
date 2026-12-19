@@ -27,11 +27,12 @@
 // Parts derived from third-party code or published algorithms (details in the comment of each
 // function and in THIRD_PARTY_NOTICES.md; the full text of the GPL is in COPYING.txt):
 //   dnorm, pnorm, qnorm, dt, pt, qt (central and noncentral), lbeta, dgamma, pgamma, qgamma, dchisq, pchisq,
-//   qchisq (central and noncentral)
+//   qchisq, df (central and noncentral)
 //                  ports of R's nmath library (dnorm.c, pnorm.c [Cody 1969], qnorm.c [AS 241, Wichura 1988],
 //                  dt.c, pt.c, pnt.c [AS 243, Lenth 1989], qt.c [Hill 1970], qnt.c, dnt.c, lbeta.c,
 //                  dgamma.c, dpois.c [Catherine Loader], pgamma.c [Morten Welinder], qgamma.c [AS 91, Best and
-//                  Roberts 1975], dnchisq.c, pnchisq.c [AS 275, Ding 1992], qnchisq.c, bd0.c and their helpers;
+//                  Roberts 1975], dnchisq.c, pnchisq.c [AS 275, Ding 1992], qnchisq.c, bd0.c, df.c, dbinom.c and
+//                  dbeta.c [Catherine Loader], dnf.c [Peter Ruckdeschel], dnbeta.c and their helpers;
 //                  Copyright (C) 1998 Ross Ihaka; Copyright (C) 2000- The R Core Team; Copyright (C) 2005-6
 //                  Morten Welinder; GNU GPL version 2 or later)
 //   lgamma         Lanczos approximation (g = 7, 9 terms)
@@ -2390,88 +2391,310 @@ var jsn = jsn || {};
     return qnchisq(p, df, ncp, lowerTail);
   }
 
+  /**************************************/
+  // F distribution
+  // The central density (df.c, Catherine Loader), the noncentral density (dnf.c, Peter Ruckdeschel; dnbeta.c) and
+  // their helpers (dbinom_raw in dbinom.c, dbeta.c) follow R's nmath library (Copyright (C) 1998 Ross Ihaka;
+  // Copyright (C) 2000- The R Core Team; GNU GPL version 2 or later). The noncentral distribution function is a
+  // Poisson mixture of incomplete beta functions, with both tails computed directly.
+  /**************************************/
+
+  var M_LN_2PI = 1.837877066409345483560659472811; // log(2 * pi)
+
   /**
    * @private
-   * @brief Poisson mixture sum_j P(J = j) f(j) with J ~ Poisson(lambda).
-   * @details Terms are added from the mode outwards in both directions until the weights are negligible.
-   * @param {number} lambda Poisson mean.
-   * @param {function(number): number} f Function of j.
+   * @brief (1 + x)^y, accurate also for small |x| (R's pow1p).
+   */
+  function pow1p(x, y) {
+    if (isNaN(y)) return x === 0 ? 1 : y;
+    if (0 <= y && y === Math.floor(y) && y <= 4) {
+      switch (y) {
+        case 0:
+          return 1;
+        case 1:
+          return x + 1;
+        case 2:
+          return x * (x + 2) + 1;
+        case 3:
+          return x * (x * (x + 3) + 3) + 1;
+        case 4:
+          return x * (x * (x * (x + 4) + 6) + 4) + 1;
+      }
+    }
+    var xp1 = x + 1,
+      x1 = xp1 - 1;
+    if (x1 === x || Math.abs(x) > 0.5 || isNaN(x)) return Math.pow(xp1, y);
+    return Math.exp(y * log1p(x));
+  }
+
+  /**
+   * @private
+   * @brief Binomial probability for real x and n, given p and q = 1 - p (R's dbinom_raw, Catherine Loader).
+   * @param {number} x Number of successes (need not be an integer).
+   * @param {number} n Number of trials (need not be an integer).
+   * @param {number} p Success probability.
+   * @param {number} q 1 - p (passed separately for accuracy).
+   * @param {boolean} logp true returns the logarithm.
+   * @returns {number} Probability or its logarithm.
+   */
+  function dbinomRaw(x, n, p, q, logp) {
+    if (p === 0) return x === 0 ? (logp ? 0 : 1) : logp ? -Infinity : 0;
+    if (q === 0) return x === n ? (logp ? 0 : 1) : logp ? -Infinity : 0;
+    if (x === 0) {
+      if (n === 0) return logp ? 0 : 1;
+      if (p > q) return logp ? n * Math.log(q) : Math.pow(q, n);
+      return logp ? n * log1p(-p) : pow1p(-p, n);
+    }
+    if (x === n) {
+      if (p > q) return logp ? n * log1p(-q) : pow1p(-q, n);
+      return logp ? n * Math.log(p) : Math.pow(p, n);
+    }
+    if (x < 0 || x > n) return logp ? -Infinity : 0;
+    if (!isFinite(n)) {
+      if (isFinite(x)) return logp ? -Infinity : 0;
+      n = DBL_MAX;
+    }
+    var lc = stirlerr(n) - stirlerr(x) - stirlerr(n - x) - bd0(x, n * p) - bd0(n - x, n * q);
+    var lf = M_LN_2PI + Math.log(x) + log1p(-x / n);
+    return logp ? lc - 0.5 * lf : Math.exp(lc - 0.5 * lf);
+  }
+
+  /**
+   * @private
+   * @brief Beta density (R's dbeta, used by the noncentral F density).
+   * @param {number} x Quantile.
+   * @param {number} a First shape parameter (a > 0).
+   * @param {number} b Second shape parameter (b > 0).
+   * @param {boolean} logp true returns the logarithm.
+   * @returns {number} Density or its logarithm.
+   */
+  function dbetaRaw(x, a, b, logp) {
+    if (x < 0 || x > 1) return logp ? -Infinity : 0;
+    var v;
+    if (x === 0 || x === 1) {
+      var s = x === 0 ? a : b;
+      v = s > 1 ? 0 : s < 1 ? Infinity : x === 0 ? b : a;
+      return logp ? Math.log(v) : v;
+    }
+    var lval;
+    if (a <= 2 || b <= 2) lval = (a - 1) * Math.log(x) + (b - 1) * log1p(-x) - lbeta(a, b);
+    else lval = Math.log(a + b - 1) + dbinomRaw(a - 1, a + b - 2, x, 1 - x, true);
+    return logp ? lval : Math.exp(lval);
+  }
+
+  /**
+   * @private
+   * @brief Density of the noncentral beta distribution (R's dnbeta).
+   * @details Poisson mixture of beta densities, summed outwards from its largest term on a rescaled scale (relative
+   * accuracy 1e-15).
+   */
+  function dnbeta(x, a, b, ncp) {
+    var eps = 1e-15;
+    if (x < 0 || x > 1) return 0;
+    if (ncp === 0) return dbetaRaw(x, a, b, false);
+    var ncp2 = 0.5 * ncp,
+      dx2 = ncp2 * x,
+      d = 0.5 * (dx2 - a - 1),
+      D = d * d + dx2 * (a + b) - a,
+      kMax;
+    if (D <= 0) {
+      kMax = 0;
+    } else {
+      D = Math.ceil(d + Math.sqrt(D));
+      kMax = D > 0 ? D : 0;
+    }
+    var term = dbetaRaw(x, a + kMax, b, true),
+      pK = dpoisRaw(kMax, ncp2, true);
+    if (x === 0 || !isFinite(term) || !isFinite(pK)) return Math.exp(pK + term);
+    pK += term; // log of the largest term, used at the end to rescale
+    var sum = 1,
+      q,
+      k = kMax;
+    term = 1;
+    // middle to the left
+    while (k > 0 && term > sum * eps) {
+      k--;
+      q = ((k + 1) * (k + a)) / (k + a + b) / dx2;
+      term *= q;
+      sum += term;
+    }
+    // middle to the right
+    term = 1;
+    k = kMax;
+    do {
+      q = (dx2 * (k + a + b)) / (k + a) / (k + 1);
+      k++;
+      term *= q;
+      sum += term;
+    } while (term > sum * eps);
+    return Math.exp(pK + Math.log(sum));
+  }
+
+  /**
+   * @private
+   * @brief Density of the central F distribution (R's df, Catherine Loader).
+   */
+  function dfCentral(x, m, n) {
+    if (isNaN(x) || isNaN(m) || isNaN(n)) return NaN;
+    if (!(m > 0) || !(n > 0)) return NaN;
+    if (x < 0) return 0;
+    if (x === 0) return m > 2 ? 0 : m === 2 ? 1 : Infinity;
+    if (!isFinite(m) && !isFinite(n)) return x === 1 ? Infinity : 0;
+    if (!isFinite(n)) return dgammaScale(x, m / 2, 2 / m, false);
+    if (m > 1e14) return dgammaScale(1 / x, n / 2, 2 / n, false) / (x * x);
+    var f = 1 / (n + x * m),
+      q = n * f,
+      p = x * m * f,
+      dens;
+    if (m >= 2) {
+      f = (m * q) / 2;
+      dens = dbinomRaw((m - 2) / 2, (m + n - 2) / 2, p, q, false);
+    } else {
+      f = (m * m * q) / (2 * p * (m + n));
+      dens = dbinomRaw(m / 2, (m + n) / 2, p, q, false);
+    }
+    return f * dens;
+  }
+
+  /**
+   * @private
+   * @brief Density of the noncentral F distribution (R's dnf, Peter Ruckdeschel).
+   */
+  function dnf(x, df1, df2, ncp) {
+    if (isNaN(x) || isNaN(df1) || isNaN(df2) || isNaN(ncp)) return NaN;
+    if (!(df1 > 0) || !(df2 > 0) || ncp < 0) return NaN;
+    if (x < 0) return 0;
+    if (!isFinite(ncp)) return NaN;
+    if (!isFinite(df1) && !isFinite(df2)) return x === 1 ? Infinity : 0;
+    if (!isFinite(df2)) return df1 * dnchisq(x * df1, df1, ncp);
+    if (df1 > 1e14 && ncp < 1e7) {
+      var f = 1 + ncp / df1;
+      return dgammaScale(1 / x / f, df2 / 2, 2 / df2, false) / (x * x) / f;
+    }
+    var y = (df1 / df2) * x;
+    return (dnbeta(y / (1 + y), df1 / 2, df2 / 2, ncp) * (df1 / df2)) / (1 + y) / (1 + y);
+  }
+
+  /**
+   * @brief Density of the (noncentral) F distribution.
+   * @details As in R's df(): without ncp, the central density (df.c); with ncp (also ncp = 0), the noncentral
+   * density (dnf.c). Exported as jsn.df(x, df1, df2, ncp).
+   * @param {number} x Quantile.
+   * @param {number} df1 Numerator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} df2 Denominator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} [ncp] Noncentrality parameter (>= 0; omitted: central distribution).
+   * @returns {number} Density; 0 for x < 0, NaN for NaN arguments, df1 <= 0, df2 <= 0 or ncp < 0.
+   */
+  function df(x, df1, df2, ncp) {
+    if (ncp === undefined) return dfCentral(x, df1, df2);
+    return dnf(x, df1, df2, ncp);
+  }
+
+  /**
+   * @private
+   * @brief Poisson mixture sum_j P(J = j) f(j), J ~ Poisson(lambda), for a monotone f with 0 <= f <= 1.
+   * @details Terms are added from the mode of J outwards in both directions. Each direction stops when a bound on the
+   * remaining terms (from the geometric decay of the Poisson weights and the monotonicity of f) is below 1e-16 times
+   * the current sum, so terms far from the mode are not dropped when they dominate (e.g. in the far tails).
+   * @param {number} lambda Poisson mean (>= 0).
+   * @param {function(number): number} f Function of j, monotone in j with values in [0, 1].
+   * @param {boolean} increasing true if f is nondecreasing in j, false if nonincreasing.
    * @returns {number} Mixture.
    */
-  function poissonMixture(lambda, f) {
-    var m = Math.floor(lambda);
-    var w0 = Math.exp(m * Math.log(lambda) - lambda - lgamma(m + 1));
-    var total = w0 * f(m),
-      w = w0,
-      wsum = w0;
-    for (var j = m + 1; j < m + 100000; j++) {
+  function poissonMixtureMonotone(lambda, f, increasing) {
+    var eps = 1e-16;
+    if (lambda === 0) return f(0);
+    var m = Math.floor(lambda),
+      wm = dpoisRaw(m, lambda, false),
+      total = wm * f(m),
+      w = wm,
+      j,
+      fj,
+      r;
+    // upward: for k > j > lambda the weights decrease at least geometrically with ratio r = lambda / (j + 1)
+    for (j = m + 1; j < m + 1e6; j++) {
       w *= lambda / j;
-      wsum += w;
-      total += w * f(j);
-      if (w < 1e-17 * wsum && j > lambda) break;
+      if (w === 0) break;
+      fj = f(j);
+      total += w * fj;
+      r = lambda / (j + 1);
+      if (((w * r) / (1 - r)) * (increasing ? 1 : fj) <= eps * total) break;
     }
-    w = w0;
+    // downward: for k < j - 1 < lambda the weights decrease at least geometrically with ratio r = (j - 1) / lambda
+    w = wm;
     for (j = m; j > 0; j--) {
       w *= j / lambda;
-      wsum += w;
-      total += w * f(j - 1);
-      if (w < 1e-17 * wsum) break;
+      if (w === 0) break;
+      fj = f(j - 1);
+      total += w * fj;
+      r = (j - 1) / lambda;
+      if (((w * r) / (1 - r)) * (increasing ? fj : 1) <= eps * total) break;
     }
     return total;
   }
 
-  /**************************************/
-  // F distribution
-  /**************************************/
-
-  /**
-   * @brief Density of the (central) F distribution.
-   * @param {number} x Quantile.
-   * @param {number} df1 Numerator degrees of freedom.
-   * @param {number} df2 Denominator degrees of freedom.
-   * @returns {number} Density.
-   */
-  function df(x, df1, df2) {
-    if (x < 0) return 0;
-    if (x === 0) return df1 < 2 ? Infinity : df1 === 2 ? 1 : 0;
-    return Math.exp(
-      (df1 / 2) * Math.log(df1 / df2) +
-        (df1 / 2 - 1) * Math.log(x) -
-        ((df1 + df2) / 2) * Math.log(1 + (df1 * x) / df2) -
-        lbeta(df1 / 2, df2 / 2)
-    );
-  }
-
-  /**
-   * @brief Distribution function of the (central) F distribution.
-   * @details Exported as jsn.pf(q, df1, df2, ncp = 0).
-   * @param {number} x Quantile.
-   * @param {number} df1 Numerator degrees of freedom.
-   * @param {number} df2 Denominator degrees of freedom.
-   * @returns {number} P(F <= x).
-   */
-  function pf(x, df1, df2) {
-    var beta = lgamma(df1 / 2.0) + lgamma(df2 / 2.0) - lgamma(df1 / 2.0 + df2 / 2.0);
-    var xx = (df1 * x) / (df1 * x + df2);
-
-    return betain(xx, df1 / 2.0, df2 / 2.0, beta);
-  }
-
   /**
    * @private
-   * @brief Distribution function of the non-central F distribution (Poisson mixture).
-   * @param {number} x Quantile.
-   * @param {number} df1 Numerator degrees of freedom.
-   * @param {number} df2 Denominator degrees of freedom.
-   * @param {number} ncp Non-centrality parameter.
-   * @returns {number} P(F <= x).
+   * @brief Lower or upper tail of the beta distribution, I_y(a, b) or 1 - I_y(a, b), given y and yc = 1 - y.
+   * @details AS 63 (pbeta) is evaluated on the side where it does not swap its arguments, so the argument that is
+   * passed is the accurate one of y and yc; the tail that is then a probability beyond the mean of the beta
+   * distribution is obtained as 1 - the other tail. This is the device used in R's pf().
    */
-  function pfNoncentral(x, df1, df2, ncp) {
-    if (x <= 0) return 0;
-    var y = (df1 * x) / (df1 * x + df2);
-    return poissonMixture(ncp / 2, function (j) {
-      return pbeta(y, df1 / 2 + j, df2 / 2);
-    });
+  function betaTail(y, yc, a, b, lower) {
+    var v;
+    if (a < (a + b) * y) {
+      v = pbeta(yc, b, a); // upper tail, computed directly
+      return lower ? 0.5 - v + 0.5 : v;
+    }
+    v = pbeta(y, a, b); // lower tail, computed directly
+    return lower ? v : 0.5 - v + 0.5;
+  }
+
+  /**
+   * @brief Distribution function of the (noncentral) F distribution.
+   * @details Central: as in R's pf(), through the incomplete beta function (AS 63 in pbeta) with
+   * y = df1 q / (df1 q + df2) and 1 - y = df2 / (df1 q + df2) computed separately; a small tail probability is
+   * always computed directly, never as 1 - the other tail. Noncentral: Poisson mixture of these incomplete beta
+   * functions (lower or upper tail); for df2 > 1e8 the noncentral chi-squared distribution of df1 q, as in R.
+   * Exported as jsn.pf(q, df1, df2, ncp, lowerTail).
+   * @param {number} q Quantile.
+   * @param {number} df1 Numerator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} df2 Denominator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} [ncp] Noncentrality parameter (>= 0; omitted or 0: central distribution).
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(F <= q), or P(F > q) if lowerTail is false; 0 (lower) for q <= 0 and 1 for q = Infinity; NaN
+   * for NaN arguments, df1 <= 0, df2 <= 0 or ncp < 0.
+   */
+  function pf(q, df1, df2, ncp, lowerTail) {
+    var lower = lowerTail !== false;
+    if (ncp === undefined || ncp === null) ncp = 0;
+    if (isNaN(q) || isNaN(df1) || isNaN(df2) || isNaN(ncp)) return NaN;
+    if (!(df1 > 0) || !(df2 > 0) || !(ncp >= 0) || !isFinite(ncp)) return NaN;
+    if (q <= 0) return lower ? 0 : 1;
+    if (q === Infinity) return lower ? 1 : 0;
+    if (ncp === 0) {
+      if (df2 === Infinity) {
+        if (df1 === Infinity) return q < 1 ? (lower ? 0 : 1) : q === 1 ? 0.5 : lower ? 1 : 0;
+        return pgammaScale(q * df1, df1 / 2, 2, lower, false);
+      }
+      if (df1 === Infinity) return pgammaScale(df2 / q, df2 / 2, 2, !lower, false);
+    } else {
+      if (df1 === Infinity && df2 === Infinity) return NaN;
+      if (df2 > 1e8) return pnchisq(q * df1, df1, ncp, lower);
+      if (df1 === Infinity) return NaN;
+    }
+    var a = df1 / 2,
+      b = df2 / 2,
+      y = (df1 * q) / (df1 * q + df2), // P(F <= q) = I_y(a, b)
+      yc = df2 / (df1 * q + df2); // P(F > q) = I_yc(b, a)
+    if (ncp === 0) return betaTail(y, yc, a, b, lower);
+    return poissonMixtureMonotone(
+      ncp / 2,
+      function (j) {
+        return betaTail(y, yc, a + j, b, lower);
+      },
+      !lower
+    );
   }
 
   /**
@@ -2484,7 +2707,7 @@ var jsn = jsn || {};
    */
   function qf(p, df1, df2, ncp) {
     var cdf = function (t) {
-      return t <= 0 ? 0 : ncp ? pfNoncentral(t, df1, df2, ncp) : pf(t, df1, df2);
+      return t <= 0 ? 0 : pf(t, df1, df2, ncp);
     };
     var x0;
     if (!ncp) {
@@ -4198,10 +4421,9 @@ var jsn = jsn || {};
       if (ncp === undefined || (ncp === 0 && df >= 1)) return qt(p, df, lowerTail);
       return qtNoncentral(p, df, ncp, lowerTail);
     },
-    /** jsn.pf(q, df1, df2, ncp = 0): F distribution function. */
-    pf: function (q, df1, df2, ncp) {
-      if (!ncp) return pf(q, df1, df2);
-      return pfNoncentral(q, df1, df2, ncp);
+    /** jsn.pf(q, df1, df2, ncp = 0, lowerTail = true): F distribution function (central if ncp is omitted or 0). */
+    pf: function (q, df1, df2, ncp, lowerTail) {
+      return pf(q, df1, df2, ncp, lowerTail);
     }
   };
 
