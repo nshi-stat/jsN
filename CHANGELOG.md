@@ -50,8 +50,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - As in R, noncentral chi-squared densities and upper tail probabilities below about 1e-10 are accurate in absolute
   rather than relative terms (#4).
 - The web apps (`jsn.js`) do not use the gamma or chi-squared functions, so their results do not change (#4).
+- `pf`: 1 for q = Inf and 0 for q < 0 (before: NaN); NaN for NaN arguments, df1 <= 0, df2 <= 0 or ncp < 0;
+  df1 or df2 = Inf as in R (#5).
+- `pf` (noncentral): the Poisson mixture now stops only when a bound on the remaining terms is negligible. Before,
+  it stopped when the Poisson weights became small, so far below the mean the terms that matter were dropped (e.g.
+  `pf(1e-6, 1, 1, 150)` was 8.0e-106 instead of 1.7e-36); relative errors in the usual range were up to about
+  3e-10 (#5).
+- `pf` (central and noncentral): y = df1 q / (df1 q + df2) and 1 - y are passed separately to the incomplete beta
+  function, as in R. The central lower tail changes at most by about 1e-16 (#5).
+- `df` (central): R's algorithm (`df.c`, Loader's saddle-point form via `dbinom_raw`) and NaN for invalid arguments
+  (NaN, df1 <= 0, df2 <= 0); values change by less than about 1e-13 in relative terms (#5).
+- The web apps (`jsn.js`) do not use the F distribution functions, so their results do not change (#5).
 - `THIRD_PARTY_NOTICES.md` and the header of `statlib.js`: list the parts now ported from R's nmath library
-  (normal, t, gamma and chi-squared distributions, `lbeta`) (#2, #3, #4).
+  (normal, t, gamma, chi-squared and F distributions, `lbeta`) (#2, #3, #4, #5).
 
 ### Added
 - `tests/special-functions.test.js` and `tests/reference/special_functions.R`: special functions compared with
@@ -69,6 +80,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (default `true`), as `lower.tail` in R (#4).
 - `tests/gamma-chisq-distribution.test.js` and `tests/reference/gamma_chisq_distribution.R`: gamma, chi-squared and
   noncentral chi-squared density, distribution and quantile functions compared with R (#4).
+- `jsn.df(x, df1, df2, ncp)`: noncentral F density (R's `dnf()`, through the noncentral beta density `dnbeta()`) (#5).
+- `jsn.pf(q, df1, df2, ncp, lowerTail)`: optional `lowerTail` argument (default `true`), as `lower.tail` in R. Upper
+  tail probabilities (central and noncentral) are computed directly, not as 1 - lower tail, so they keep their
+  relative accuracy far in the tail (e.g. `pf(1e5, 1, 10, undefined, false)` = 2.5e-21; before, 1 - `pf` gave 0)
+  (#5).
+- `tests/f-distribution.test.js`: consistency checks for the F distribution (lower + upper tail = 1, the density
+  integrates to the distribution function, ncp -> 0 gives the central values, boundary and invalid inputs) (#5).
 
 ## [v20261116] - 2026-11-16
 
