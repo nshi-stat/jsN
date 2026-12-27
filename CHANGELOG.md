@@ -61,6 +61,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `df` (central): R's algorithm (`df.c`, Loader's saddle-point form via `dbinom_raw`) and NaN for invalid arguments
   (NaN, df1 <= 0, df2 <= 0); values change by less than about 1e-13 in relative terms (#5).
 - The web apps (`jsn.js`) do not use the F distribution functions, so their results do not change (#5).
+- `qf`: solves `pf(x) = p` to a relative accuracy of about 1e-15 (Newton's method on the log scale). Before, the
+  absolute tolerance 1e-14 made small quantiles inaccurate (e.g. `qf(0.001, 0.5, 4, 0.5)` had a relative error of
+  4e-5, and `qf(1e-10, 1, 1)` was 0 instead of 2.5e-20) (#6).
+- `qf`: NaN for invalid arguments (NaN, df1 <= 0, df2 <= 0, ncp < 0, p outside [0, 1]); `qf(0)` = 0 and
+  `qf(1)` = Inf; very large or infinite df1 or df2 as in R (#6).
+- `pf`: no longer NaN for q close to the largest double (df1 q overflowed) (#6).
+- The web apps (`jsn.js`) do not use `qf`, so their results do not change (#6).
 - `THIRD_PARTY_NOTICES.md` and the header of `statlib.js`: list the parts now ported from R's nmath library
   (normal, t, gamma, chi-squared and F distributions, `lbeta`) (#2, #3, #4, #5).
 
@@ -87,6 +94,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (#5).
 - `tests/f-distribution.test.js`: consistency checks for the F distribution (lower + upper tail = 1, the density
   integrates to the distribution function, ncp -> 0 gives the central values, boundary and invalid inputs) (#5).
+- `jsn.qf(p, df1, df2, ncp, lowerTail)`: optional `lowerTail` argument (default `true`), as `lower.tail` in R. Upper
+  tail probabilities are matched directly, so far upper quantiles keep their relative accuracy (#6).
+- `tests/reference/f_distribution.R` and comparisons with R in `tests/f-distribution.test.js`: central and
+  noncentral F density, distribution and quantile functions (#6). R's noncentral F probabilities (`pnbeta()`) are
+  accurate to about 1e-9 in absolute terms, so the noncentral distribution and quantile functions are compared with
+  this absolute tolerance on the probability scale.
 
 ## [v20261116] - 2026-11-16
 

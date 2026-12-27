@@ -2685,8 +2685,14 @@ var jsn = jsn || {};
     }
     var a = df1 / 2,
       b = df2 / 2,
-      y = (df1 * q) / (df1 * q + df2), // P(F <= q) = I_y(a, b)
-      yc = df2 / (df1 * q + df2); // P(F > q) = I_yc(b, a)
+      dq = df1 * q,
+      y = dq / (dq + df2), // P(F <= q) = I_y(a, b)
+      yc = df2 / (dq + df2); // P(F > q) = I_yc(b, a)
+    if (dq === Infinity) {
+      // df1 q overflows (q close to the largest double)
+      yc = df2 / df1 / q;
+      y = 1 - yc;
+    }
     if (ncp === 0) return betaTail(y, yc, a, b, lower);
     return poissonMixtureMonotone(
       ncp / 2,
@@ -2698,23 +2704,98 @@ var jsn = jsn || {};
   }
 
   /**
-   * @brief Quantile of the (non-central) F distribution.
-   * @param {number} p Lower tail probability.
-   * @param {number} df1 Numerator degrees of freedom.
-   * @param {number} df2 Denominator degrees of freedom.
-   * @param {number} [ncp=0] Non-centrality parameter.
-   * @returns {number} Quantile.
+   * @brief Quantile of the (noncentral) F distribution.
+   * @details Boundary cases as in R's qf() and qnf(): without ncp (or ncp = 0), df2 > 4e5 (with df1 <= df2) gives
+   * qchisq(p, df1) / df1 and df1 > 4e5 gives df2 / qchisq(1 - p, df2); with ncp > 0, df2 > 1e8 gives
+   * qchisq(p, df1, ncp) / df1 and df1 = Infinity gives NaN. Otherwise log(pf(x) / p) = 0 is solved by Newton's method
+   * on the log scale (started from Paulson's normal approximation, with Patnaik's approximation for ncp > 0),
+   * safeguarded by bisection on the log scale, to a relative accuracy of about 1e-15. A probability above 0.5 is
+   * replaced by 1 - p of the other tail, so that the small tail probability is matched with full relative accuracy.
+   * Exported as jsn.qf(p, df1, df2, ncp, lowerTail).
+   * @param {number} p Probability.
+   * @param {number} df1 Numerator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} df2 Denominator degrees of freedom (> 0; Infinity allowed).
+   * @param {number} [ncp] Noncentrality parameter (>= 0; omitted or 0: central distribution).
+   * @param {boolean} [lowerTail=true] false if p is the upper tail probability P(F > x).
+   * @returns {number} Quantile; for the lower tail 0 for p = 0 and Infinity for p = 1 (reversed for the upper tail);
+   * NaN for NaN arguments, p outside [0, 1], df1 <= 0, df2 <= 0 or ncp < 0.
    */
-  function qf(p, df1, df2, ncp) {
-    var cdf = function (t) {
-      return t <= 0 ? 0 : pf(t, df1, df2, ncp);
-    };
-    var x0;
-    if (!ncp) {
-      var yb = qbeta(p, df1 / 2, df2 / 2);
-      x0 = (df2 * yb) / (df1 * (1 - yb));
+  function qf(p, df1, df2, ncp, lowerTail) {
+    var lower = lowerTail !== false;
+    if (ncp === undefined || ncp === null) ncp = 0;
+    if (isNaN(p) || isNaN(df1) || isNaN(df2) || isNaN(ncp)) return NaN;
+    if (!(df1 > 0) || !(df2 > 0) || !(ncp >= 0) || !isFinite(ncp) || p < 0 || p > 1) return NaN;
+    if (p === 0) return lower ? 0 : Infinity;
+    if (p === 1) return lower ? Infinity : 0;
+    if (ncp === 0) {
+      if (df1 <= df2 && df2 > 4e5) {
+        if (df1 === Infinity) return 1;
+        return qchisq(p, df1, undefined, lower) / df1;
+      }
+      if (df1 > 4e5) return df2 / qchisq(p, df2, undefined, !lower);
+    } else {
+      if (df1 === Infinity) return NaN;
+      if (df2 > 1e8) return qchisq(p, df1, ncp, lower) / df1;
     }
-    return invertCdf(cdf, p, 0, 10, x0);
+    if (p > 0.5) {
+      p = 1 - p; // exact for p >= 0.5
+      lower = !lower;
+    }
+    var dens = ncp === 0 ? undefined : ncp;
+    // starting value: Paulson's normal approximation, with Patnaik's central approximation if ncp > 0
+    var nu = ncp === 0 ? df1 : ((df1 + ncp) * (df1 + ncp)) / (df1 + 2 * ncp),
+      scale = ncp === 0 ? 1 : (df1 + ncp) / df1,
+      z = qnorm(p, lower), // (1 - b) u - (1 - a) = z sqrt(b u^2 + a), u = (x / scale)^(1/3)
+      a9 = 2 / (9 * nu),
+      b9 = 2 / (9 * df2),
+      qa = (1 - b9) * (1 - b9) - z * z * b9,
+      qb = (1 - a9) * (1 - b9),
+      qc = (1 - a9) * (1 - a9) - z * z * a9,
+      u = (qb + (z > 0 ? 1 : -1) * Math.sqrt(qb * qb - qa * qc)) / qa,
+      x = scale * u * u * u;
+    if (!(x > 0 && x < Infinity)) x = 1;
+    var xl = 0,
+      xu = Infinity,
+      fct = 4,
+      k,
+      P,
+      g,
+      fx,
+      d,
+      xn;
+    // Newton's method for g(t) = log(P(x) / p), t = log(x), where P is the (lower or upper) tail of p; g is close to
+    // linear in t in both tails, and the step is applied as x * exp(-step) to keep the relative accuracy of x. While
+    // the root is not bracketed, unusable steps are replaced by multiplying or dividing x by 4, 16, 256, ... (capped
+    // at 1e100); afterwards by bisection on the log scale.
+    for (k = 0; k < 300; k++) {
+      P = pf(x, df1, df2, ncp, lower);
+      g = lower ? Math.log(P / p) : -Math.log(P / p); // increasing in x
+      if (g === 0) return x;
+      if (g < 0) xl = x;
+      else xu = x;
+      if (xu < Infinity && xu - xl <= 4e-16 * xu) break;
+      fx = df(x, df1, df2, dens);
+      d = (g * P) / (x * fx);
+      xn = x * Math.exp(-d);
+      if (!(fx > 0 && fx < Infinity && xn > xl && xn < xu)) {
+        if (xu === Infinity) {
+          if (x === DBL_MAX) return Infinity; // the quantile overflows
+          xn = Math.min(x * fct, DBL_MAX);
+          fct = Math.min(fct * fct, 1e100);
+        } else if (xl === 0) {
+          if (x === DBL_MIN) return 0; // the quantile underflows
+          xn = Math.max(x / fct, DBL_MIN);
+          fct = Math.min(fct * fct, 1e100);
+        } else {
+          xn = Math.sqrt(xl) * Math.sqrt(xu); // bisection on the log scale
+          if (xn <= xl || xn >= xu) xn = xl + 0.5 * (xu - xl);
+        }
+      } else if (Math.abs(d) <= 1e-15) {
+        return xn;
+      }
+      x = xn;
+    }
+    return x;
   }
 
   /**************************************/
@@ -3816,45 +3897,6 @@ var jsn = jsn || {};
       }
     }
     return opts.details ? { root: b, froot: fb, iter: iter } : b;
-  }
-
-  /**
-   * @private
-   * @brief Solves cdf(x) = p for a continuous distribution (Brent's method).
-   * @param {function(number): number} cdf Distribution function.
-   * @param {number} p Probability.
-   * @param {number} lo Lower end of the initial interval.
-   * @param {number} hi Upper end of the initial interval (extended if necessary).
-   * @param {number} [x0] Starting value used to narrow the interval.
-   * @returns {number} Quantile, or NaN if p is not in [0, 1].
-   */
-  function invertCdf(cdf, p, lo, hi, x0) {
-    if (isNaN(p) || p < 0 || p > 1) return NaN;
-    if (x0 !== undefined && isFinite(x0)) {
-      if (cdf(x0) < p) {
-        lo = Math.max(lo, x0);
-      } else {
-        hi = Math.min(hi, x0);
-      }
-    }
-    var k = 0;
-    while (cdf(hi) < p && k++ < 2000) {
-      lo = hi;
-      hi = hi > 0 ? hi * 2 : hi === 0 ? 1 : hi / 2;
-    }
-    k = 0;
-    while (cdf(lo) > p && k++ < 2000) {
-      hi = lo;
-      lo = lo < 0 ? lo * 2 : lo === 0 ? -1 : lo / 2;
-    }
-    return uniroot(
-      function (x) {
-        return cdf(x) - p;
-      },
-      lo,
-      hi,
-      { tol: 1e-14 }
-    );
   }
 
   /**
