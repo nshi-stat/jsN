@@ -2818,13 +2818,20 @@ var jsn = jsn || {};
 
   /**
    * @brief Distribution function of the beta distribution (regularized incomplete beta function).
-   * @details Same algorithm as betain (AS 63); log B(p, q) is computed internally.
+   * @details Same algorithm as betain (AS 63); log B(p, q) is computed internally. AS 63 sums its series for
+   * I_x(p, q) or, if x > p / (p + q), for the upper tail I_{1-x}(q, p), which is then the tail computed directly.
+   * The upper tail (lowerTail = false), as pbeta(x, p, q, lower.tail = FALSE) in R, is taken from the series
+   * I_{1-x}(q, p) in the second case, so small upper tail probabilities have no cancellation; only a tail above
+   * about 0.5 is obtained as 1 - the other tail. Without lowerTail the results are the same as before.
+   * Exported as jsn.pbeta(x, p, q, lowerTail).
    * @param {number} x Quantile (0 <= x <= 1).
    * @param {number} p First shape parameter.
    * @param {number} q Second shape parameter.
-   * @returns {number} P(X <= x), or NaN for invalid arguments.
+   * @param {boolean} [lowerTail=true] false gives the upper tail probability.
+   * @returns {number} P(X <= x), or P(X > x) if lowerTail is false; NaN for invalid arguments.
    */
-  function pbeta(x, p, q) {
+  function pbeta(x, p, q, lowerTail) {
+    var lower = lowerTail !== false;
     var acu = 0.1e-14;
     var ai, betain, cx, indx, ns, pp, psq, qq, rx, temp, term, value, xx;
 
@@ -2835,7 +2842,7 @@ var jsn = jsn || {};
       return NaN;
     }
     if ((x == 0.0) | (x == 1.0)) {
-      return x;
+      return lower ? x : 1.0 - x;
     }
 
     // Change tail if necessary and determine S
@@ -2874,7 +2881,8 @@ var jsn = jsn || {};
 
       if ((temp <= acu) & (temp <= acu * value)) {
         value = (value * Math.exp(pp * Math.log(xx) + (qq - 1.0) * Math.log(cx) - beta)) / pp;
-        if (indx) {
+        // value is the lower tail I_x(p, q) if !indx, the upper tail I_{1-x}(q, p) if indx
+        if (indx === lower) {
           value = 1.0 - value;
         }
         break;

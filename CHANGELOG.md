@@ -100,6 +100,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   noncentral F density, distribution and quantile functions (#6). R's noncentral F probabilities (`pnbeta()`) are
   accurate to about 1e-9 in absolute terms, so the noncentral distribution and quantile functions are compared with
   this absolute tolerance on the probability scale.
+- `jsn.pbeta(x, a, b, lowerTail)`: optional `lowerTail` argument (default `true`), as `lower.tail` in R. Above the
+  mean, AS 63 sums its series for the upper tail I_{1-x}(b, a), and this series is now returned directly as the upper
+  tail, so small upper tail probabilities have no cancellation (e.g. `pbeta(1 - 1e-10, 5, 3, false)` = 3.5e-29;
+  1 - `pbeta` gives 0). Calls without `lowerTail` give exactly the same results as before, so the web apps do not
+  change (#7).
+- `tests/beta-distribution.test.js`: consistency checks for `pbeta` (lower + upper tail = 1, closed forms for
+  Beta(1, b) and Beta(a, 1), binomial sums for integer shapes, boundary and invalid inputs) (#7).
 
 ## [v20261116] - 2026-11-16
 
